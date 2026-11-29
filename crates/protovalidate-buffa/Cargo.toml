@@ -29,11 +29,11 @@ ipnet = "2.12.2"
 percent-encoding = "2.3.2"
 protovalidate-buffa-macros = { path = "../protovalidate-buffa-macros", version = "0.4.2" }
 protovalidate-buffa-protos = { path = "../protovalidate-buffa-protos", version = "0.7.2", optional = true }
-regex = "1.13.1"
+regex = "1.13.2"
 time = { version = "0.3.55", default-features = false, features = ["large-dates", "parsing", "std"] }
 tzdb = { version = "0.7.3", default-features = false, optional = true }
 ulid = "3.0.0"
-uuid = "1.29.1"
+uuid = "1.29.3"
 
 [dev-dependencies]
 buffa-types = { version = "0.9.2", features = ["json"] }
