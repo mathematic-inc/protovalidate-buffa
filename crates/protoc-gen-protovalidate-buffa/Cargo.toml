@@ -31,17 +31,17 @@ name = "protoc-gen-protovalidate-buffa"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "1.0.105"
-buffa = "0.9.2"
-buffa-codegen = "0.9.2"
-buffa-types = "0.9.2"
+anyhow = "1.0.103"
+buffa = "0.9.1"
+buffa-codegen = "0.9.1"
+buffa-types = "0.9.1"
 # Only the CEL parser is needed; evaluation uses generated Rust and runtime helpers.
-cel = { version = "0.16.1", default-features = false }
+cel = { version = ">=0.13.0, <0.17", default-features = false }
 prettyplease = "0.3.0"
-proc-macro2 = "1.0.107"
+proc-macro2 = "1.0.91"
 protovalidate-buffa-protos = { path = "../protovalidate-buffa-protos", version = "0.7.2" }
-quote = "1.0.47"
-syn = { version = "3.0.10", features = ["full"] }
+quote = "1.0.35"
+syn = { version = "3.0.0", features = ["full"] }
 
 [lints]
 workspace = true
