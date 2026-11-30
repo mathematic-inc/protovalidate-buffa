@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/mathematic-inc/protovalidate-buffa/compare/protoc-gen-protovalidate-buffa-v0.11.0...protoc-gen-protovalidate-buffa-v0.12.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **codegen:** `emit::Options` has the fields `owned` and `views`. Build it with `..Default::default()`. `emit::repeated` is private.
+
+### Features
+
+* **codegen:** Emit less for messages with no rules, and add owned and views options ([#138](https://github.com/mathematic-inc/protovalidate-buffa/issues/138)) ([801ce41](https://github.com/mathematic-inc/protovalidate-buffa/commit/801ce41be73e578eb851b51f7bac3ed301c8894f))
+
 ## [0.11.0](https://github.com/mathematic-inc/protovalidate-buffa/compare/protoc-gen-protovalidate-buffa-v0.10.9...protoc-gen-protovalidate-buffa-v0.11.0) (2026-11-17)
 
 
