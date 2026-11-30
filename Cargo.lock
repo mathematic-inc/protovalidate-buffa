@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "protoc-gen-protovalidate-buffa"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "buffa",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "protovalidate-buffa-conformance"
-version = "0.0.29"
+version = "0.0.30"
 dependencies = [
  "anyhow",
  "buffa",
@@ -906,7 +906,7 @@ dependencies = [
 
 [[package]]
 name = "protovalidate-buffa-packaging-examples"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "anyhow",
  "buffa",
