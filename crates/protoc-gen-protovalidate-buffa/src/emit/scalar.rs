@@ -1,7 +1,7 @@
 //! One implementation per scalar rule family. Callers bind the value and
 //! supply its violation location; field positions never select a rule subset.
 
-use super::{field_ident, rule_site::RuleSite};
+use super::{escaped_ident, oneof::module_path, rule_site::RuleSite};
 use crate::scan::{
     BoolStandard, BytesStandard, DoubleStandard, EnumStandard, FieldKind, FloatStandard,
     Int32Standard, Int64Standard, StringStandard, Uint32Standard, Uint64Standard,
@@ -1173,88 +1173,28 @@ fn emit_enum_checks(
     Ok(out)
 }
 
-/// Resolve a proto fully-qualified name to a local Rust type path.
-///
-/// E.g. `"example.v1.Foo"` → `example::v1::Foo`. The generated file is included
-/// inside the correct module so the first segment resolves via the
-/// `use super::*;` at the top of the file.
-///
-/// Nested types (e.g. `"example.v1.Outer.InnerEnum"`) resolve through
-/// [`resolve_type_from_package`], which lowers parent PascalCase segments
-/// into the snake_case module names buffa emits (`outer::InnerEnum`).
+/// Resolve a proto type name to a path from its top-level package:
+/// `example.v1.Outer.Kind` → `example::v1::outer::Kind`.
+/// The caller's module must have the top-level package in scope.
+/// A segment that starts lowercase counts as a package segment, so an enum
+/// nested in a message whose name starts lowercase does not resolve.
 fn resolve_local_type(full_name: &str) -> Result<TokenStream> {
-    resolve_type_from_package(full_name, "")
-}
-
-/// Resolve a proto fully-qualified type name into the Rust path that's valid
-/// from within `cur_package`'s module. Buffa places each proto package at
-/// `crate::<pkg_segments_separated_by_::>`, with nested message/enum parents
-/// lowered into snake_case modules. `cur_package` is the current proto
-/// package (e.g. `buf.validate.conformance.cases`). If the target type lives
-/// in a descendant or sibling package, the returned path walks through the
-/// appropriate module segments. A module whose name is a Rust keyword is
-/// escaped as buffa declares it (`google.type` → `google::r#type`).
-fn resolve_type_from_package(full_name: &str, cur_package: &str) -> Result<TokenStream> {
     let stripped = full_name.strip_prefix('.').unwrap_or(full_name);
     let segments: Vec<&str> = stripped.split('.').collect();
-    if segments.is_empty() {
-        anyhow::bail!("empty type name: {full_name:?}");
-    }
-
-    // Split into (package_segments, type_segments). Walk from the end; every
-    // trailing PascalCase segment is a type; the rest is the package.
+    // Every trailing segment that starts uppercase is a type; the rest is the package.
     let split = segments
         .iter()
         .rposition(|s| !s.chars().next().is_some_and(char::is_uppercase))
         .map_or(0, |i| i + 1);
-    let pkg_segments: &[&str] = &segments[..split];
-    let [parents @ .., name] = &segments[split..] else {
+    let (package, types) = segments.split_at(split);
+    let [parents @ .., name] = types else {
         anyhow::bail!("no type segment in: {full_name:?}");
     };
-
-    // Determine the relative package path from cur_package to target package.
-    let cur: Vec<&str> = if cur_package.is_empty() {
-        Vec::new()
-    } else {
-        cur_package.split('.').collect()
-    };
-    let common = cur
-        .iter()
-        .zip(pkg_segments.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    // Buffa's module structure: each package segment is its own `pub mod`.
-    // If target is a descendant of current, we walk down. If a sibling /
-    // ancestor, we'd need to walk up — but from inside a package module
-    // the parent modules are accessible (the package module is inside `buf::...`),
-    // however `use super::*;` brings only the immediate parent's items into
-    // scope. A safer approach: always reference via absolute `crate::...`.
-    // But our emitted code uses `use super::*;` and we don't know what path
-    // `crate` points to from the consumer's perspective. As a workaround,
-    // prefer descending references via package module names when the target
-    // is deeper, and otherwise emit a relative path that goes up through
-    // `super::`.
-    let ascend = std::iter::repeat_n(quote! { super:: }, cur.len() - common);
-    let descend = pkg_segments[common..].iter().copied().map(field_ident);
-    let parents = parents.iter().map(|s| field_ident(&to_snake_case(s)));
+    let package = package.iter().copied().map(escaped_ident);
+    let parents = module_path(parents.iter().copied());
+    // buffa does not escape a type name.
     let name = format_ident!("{}", name);
-    Ok(quote! { #( #ascend )* #( #descend :: )* #( #parents :: )* #name })
-}
-
-fn to_snake_case(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::with_capacity(s.len() + 2);
-    for (i, &c) in chars.iter().enumerate() {
-        if c.is_uppercase() && i > 0 {
-            let prev = chars[i - 1];
-            let next_is_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-            if prev.is_lowercase() || (prev.is_uppercase() && next_is_lower) {
-                out.push('_');
-            }
-        }
-        out.push(c.to_ascii_lowercase());
-    }
-    out
+    Ok(quote! { #( #package :: )* #( #parents :: )* #name })
 }
 
 /// Metadata describing a numeric rule family (e.g. int32, sint32, ...).

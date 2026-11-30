@@ -2908,7 +2908,7 @@ impl<'a> Compiler<'a> {
             .ok_or_else(|| {
                 FallbackReason::new(format!("opt_select: unknown field {field_name}"))
             })?;
-        let rust_ident = crate::emit::field_ident(&entry.rust_ident);
+        let rust_ident = crate::emit::escaped_ident(&entry.rust_ident);
         let op_t = operand.tokens;
         // Map `Option<&Message>` through `.map(|m| m.<field>)`. The exact
         // shape depends on the field's CEL type and the binding semantics
@@ -4326,7 +4326,7 @@ fn select_message_field(
         .iter()
         .find(|e| e.proto_name == field)
         .ok_or_else(|| FallbackReason::new(format!("unknown field: {field}")))?;
-    let rust_ident = crate::emit::field_ident(&entry.rust_ident);
+    let rust_ident = crate::emit::escaped_ident(&entry.rust_ident);
     let access = match &entry.kind {
         SchemaFieldKind::Oneof {
             accessor,
@@ -4469,7 +4469,7 @@ fn select_oneof_alternative(
     alternative_kind: &SchemaFieldKind,
     view: bool,
 ) -> Result<Compiled, FallbackReason> {
-    let accessor = crate::emit::field_ident(accessor);
+    let accessor = crate::emit::escaped_ident(accessor);
     let (value, default) = match (alternative_kind, &entry.ty) {
         (SchemaFieldKind::StringLike, CelType::Str { .. }) => (
             quote! { ::core::convert::AsRef::<str>::as_ref(__cel_value) },
@@ -4534,7 +4534,7 @@ fn has_message_field(
         .iter()
         .find(|e| e.proto_name == field)
         .ok_or_else(|| FallbackReason::new(format!("unknown field for has: {field}")))?;
-    let rust_ident = crate::emit::field_ident(&entry.rust_ident);
+    let rust_ident = crate::emit::escaped_ident(&entry.rust_ident);
     let tokens = match &entry.kind {
         SchemaFieldKind::Oneof {
             accessor,
@@ -4544,7 +4544,7 @@ fn has_message_field(
             variant,
             ..
         } => {
-            let accessor = crate::emit::field_ident(accessor);
+            let accessor = crate::emit::escaped_ident(accessor);
             let variant = super::oneof::variant_path(
                 package.as_deref(),
                 parent_msg_name,

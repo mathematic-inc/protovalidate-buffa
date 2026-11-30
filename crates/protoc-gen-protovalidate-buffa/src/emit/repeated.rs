@@ -226,8 +226,8 @@ pub(super) fn emit_repeated(
 ///
 /// # Errors
 ///
-/// Returns an error for an unsupported map key type or an unresolved nested
-/// enum type reference.
+/// Returns an error for an unsupported map key type or an enum name that does
+/// not start uppercase.
 ///
 /// # Panics
 ///

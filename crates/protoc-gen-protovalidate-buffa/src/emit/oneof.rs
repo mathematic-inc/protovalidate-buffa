@@ -20,7 +20,7 @@ use crate::scan::{FieldKind, FieldValidator, OneofValidator};
 ///
 /// Returns an error if a variant's enum-rule type reference cannot be resolved
 /// to a local Rust path. (Field/oneof names are escaped via
-/// [`crate::emit::field_ident`], which is infallible.)
+/// [`crate::emit::escaped_ident`], which is infallible.)
 pub fn emit(v: &OneofValidator) -> Result<TokenStream> {
     emit_for(
         v,
@@ -40,7 +40,7 @@ pub(super) fn emit_for(
     let has_required = v.required;
     let has_required_variants = v.fields.iter().any(|f| f.required);
 
-    let accessor = crate::emit::field_ident(&v.rust_name);
+    let accessor = crate::emit::escaped_ident(&v.rust_name);
     let name_lit = &v.name;
     let enumeration = to_pascal_case(&v.name);
     let view = shape == Shape::View;
@@ -265,28 +265,30 @@ pub(super) fn variant_path(
     let package = package
         .into_iter()
         .flat_map(|package| package.split('.'))
-        .map(crate::emit::field_ident);
+        .map(crate::emit::escaped_ident);
     let oneof = if view {
         quote! { view::oneof }
     } else {
         quote! { oneof }
     };
-    let module = module_path(parent_msg_name);
-    let enumeration = crate::emit::field_ident(enumeration);
-    let variant = crate::emit::field_ident(variant);
-    quote! { #(#package::)* __buffa::#oneof::#module::#enumeration::#variant }
+    let modules = module_path(parent_msg_name.split('.'));
+    let enumeration = crate::emit::escaped_ident(enumeration);
+    let variant = crate::emit::escaped_ident(variant);
+    quote! { #(#package::)* __buffa::#oneof:: #(#modules::)* #enumeration::#variant }
 }
 
-/// The module buffa generates for a message's oneof enums: one snake_case
-/// segment per message, outermost first (`Outer.InnerMsg` → `outer::inner_msg`).
-pub(super) fn module_path(parent_msg_name: &str) -> TokenStream {
-    let segments = parent_msg_name
-        .split('.')
-        .map(|name| crate::emit::field_ident(&to_snake_case(name)));
-    quote! { #(#segments)::* }
+/// The modules buffa generates for a chain of messages: one snake_case segment
+/// per message, outermost first (`Outer.InnerMsg` → `outer::inner_msg`).
+pub(super) fn module_path<'a>(
+    messages: impl IntoIterator<Item = &'a str>,
+) -> Vec<proc_macro2::Ident> {
+    messages
+        .into_iter()
+        .map(|name| crate::emit::escaped_ident(&to_snake_case(name)))
+        .collect()
 }
 
-pub(super) fn to_snake_case(s: &str) -> String {
+fn to_snake_case(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len() + 2);
     for (i, &c) in chars.iter().enumerate() {
@@ -322,9 +324,13 @@ mod tests {
     fn module_path_nests_one_snake_case_segment_per_message() {
         for (parent_msg_name, expected) in [
             ("CreateGradingRequest", "create_grading_request"),
-            ("Outer.HTTPRequest.Type", "outer :: http_request :: r#type"),
+            ("Outer.HTTPRequest.Type", "outer::http_request::r#type"),
         ] {
-            assert_eq!(module_path(parent_msg_name).to_string(), expected);
+            let modules: Vec<String> = module_path(parent_msg_name.split('.'))
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            assert_eq!(modules.join("::"), expected);
         }
     }
 }
