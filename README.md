@@ -252,9 +252,9 @@ exercise validation on owned messages and borrowed views.
 
 A message with no rules that holds only such messages gets a `validate()` that
 returns `Ok(())`, and no validator calls it. The plugin sees only the messages
-of the files that it generates. A held message from another file keeps its
-call, so it needs its own `Validate` implementation. Use `strategy: all` so that
-each run sees every file.
+of the files that it generates. A held message from a file that the run does
+not generate keeps its call, so it needs its own `Validate` implementation. Use
+`strategy: all` so that each run sees every file.
 
 Two options decide which `impl Validate` blocks the plugin emits. Each takes
 `true` or `false`, and the bare flag means `true`.
