@@ -220,7 +220,6 @@ fn canonical_map_bindings(
 
 /// Escape a proto name as buffa escapes the names of fields, oneof variants and
 /// modules: `type` → `r#type`, `self` → `self_`.
-/// buffa uses `make_field_ident` for these, so paths built here match its modules.
 /// `format_ident!` does not escape.
 pub(crate) fn escaped_ident(name: &str) -> proc_macro2::Ident {
     buffa_codegen::idents::make_field_ident(name)

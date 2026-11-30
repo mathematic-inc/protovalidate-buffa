@@ -80,7 +80,6 @@ fn required_oneof_named_type_uses_raw_ident() {
     );
 }
 
-/// The packaging `mod.rs` declares and imports the package segment `self` as buffa declares it.
 #[test]
 fn packaging_escapes_keyword_package_segment_that_cannot_be_raw() {
     let mut msg = message("M", vec![ruled_string("name", 1)]);
@@ -98,8 +97,6 @@ fn packaging_escapes_keyword_package_segment_that_cannot_be_raw() {
     );
 }
 
-/// A keyword segment of `proto_module` needs no `r#`. A raw segment and a path keyword such
-/// as `super` stay as written.
 #[rstest]
 #[case::keyword("crate::type::proto", "crate::r#type::proto")]
 #[case::raw_keyword("crate::r#type::proto", "crate::r#type::proto")]
@@ -138,7 +135,6 @@ fn defined_only_enum_field(full_name: &str) -> FieldValidator {
     f
 }
 
-/// The path of an enum rule's type walks through the package segment `self` as buffa declares it.
 #[test]
 fn enum_rule_path_escapes_keyword_module_that_cannot_be_raw() {
     let msg = message("M", vec![defined_only_enum_field("google.self.DayOfWeek")]);
