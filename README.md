@@ -224,8 +224,8 @@ Preserve the package hierarchy for cross-package references. Enum validators
 use paths beginning at the top-level protobuf package, so bring those roots
 into scope in each consuming module (for example, `use crate::example;`).
 
-`proto_module` is ignored with `packaging=false`. Omitting both flags preserves
-the existing output. Either bare flag means `true`; both accept explicit
+`proto_module` is ignored with `packaging=false`. Omitting both flags gives the
+default layout. Either bare flag means `true`; both accept explicit
 `true` and `false`, and other values fail generation with an error.
 When switching an existing
 output directory to this mode, remove old generated packaging files once;
@@ -250,14 +250,14 @@ exercise validation on owned messages and borrowed views.
 
 ### Emit fewer validators
 
-A message with no rules, and no held message with rules, gets a `validate()` that
-returns `Ok(())`. A validator that holds such a message does not call it. The
-plugin knows only the messages that it receives. A held message that the plugin
-does not receive keeps its call, so it needs its own `Validate` implementation.
-Give the plugin every message that a validated message holds.
+A message with no rules that holds only such messages gets a `validate()` that
+returns `Ok(())`, and no validator calls it. The plugin sees only the messages
+of the files that it generates. A held message from another file keeps its
+call, so it needs its own `Validate` implementation. Use `strategy: all` so that
+each run sees every file.
 
 Two options decide which `impl Validate` blocks the plugin emits. Each takes
-`true` or `false`, and the bare name means `true`.
+`true` or `false`, and the bare flag means `true`.
 
 | Option | Default | Effect |
 | --- | --- | --- |
@@ -277,8 +277,10 @@ because no validator would remain.
   opt: [owned=false]
 ```
 
-For in-process generation, set the fields of `emit::Options`, or read the same
-`opt:` list with `emit::Options::parse`:
+For in-process generation, set the fields of `emit::Options`.
+`emit::Options::parse` reads `proto_module`, `packaging`, `file_per_package`,
+`owned` and `views` from an `opt:` list. `scan::gather` reads
+`idiomatic_field_names` from `CodeGeneratorRequest.parameter`.
 
 ```rust
 emit::Options {
@@ -325,8 +327,8 @@ impl UserService for UserServiceImpl {
 and `request.reborrow()` for `OwnedView` parameters. It uses the generated
 view's `Validate` implementation without converting the request to an owned
 message. Regenerate validators with the current codegen plugin to include
-view implementations. A server that validates only through the macro does not
-need the owned implementations: see [Emit fewer validators](#emit-fewer-validators).
+view implementations. To skip the owned implementations, see
+[Emit fewer validators](#emit-fewer-validators).
 
 ## Error model
 

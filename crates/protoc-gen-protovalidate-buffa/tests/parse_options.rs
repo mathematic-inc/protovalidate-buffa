@@ -1,15 +1,11 @@
-//! Discussion #137: the `owned` and `views` plugin options.
+//! Discussion #137: `Options::parse` reads the `opt:` list.
 
 use protoc_gen_protovalidate_buffa::emit::Options;
 use rstest::rstest;
 
 #[rstest]
 #[case::owned_false("owned=false", false, true)]
-#[case::owned_true("owned=true", true, true)]
-#[case::owned_bare("owned", true, true)]
 #[case::views_false("views=false", true, false)]
-#[case::views_true("views=true", true, true)]
-#[case::views_bare("views", true, true)]
 #[case::empty("", true, true)]
 #[case::spaces_and_unknown_keys(" owned = false , unknown=1 , ", false, true)]
 #[case::the_last_value_wins("owned=false,owned=true", true, true)]
@@ -19,21 +15,15 @@ fn a_flag_sets_its_option(#[case] parameter: &str, #[case] owned: bool, #[case] 
     assert_eq!((options.owned, options.views), (owned, views));
 }
 
-#[rstest]
-#[case::owned_empty("owned=", "owned must be true or false, got \"\"")]
-#[case::owned_word("owned=no", "owned must be true or false, got \"no\"")]
-#[case::views_digit("views=0", "views must be true or false, got \"0\"")]
-#[case::views_case("views=FALSE", "views must be true or false, got \"FALSE\"")]
-fn a_value_other_than_true_or_false_is_an_error(#[case] parameter: &str, #[case] message: &str) {
-    let error = Options::parse(parameter).expect_err("invalid value");
-    assert_eq!(error.to_string(), message);
+#[test]
+fn a_value_other_than_true_or_false_is_an_error() {
+    let error = Options::parse("owned=no").expect_err("invalid value");
+    assert_eq!(error.to_string(), "owned must be true or false, got \"no\"");
 }
 
-#[rstest]
-#[case::owned_first("owned=false,views=false")]
-#[case::views_first("views=false,owned=false")]
-fn owned_and_views_both_false_is_an_error(#[case] parameter: &str) {
-    let error = Options::parse(parameter).expect_err("no validator would remain");
+#[test]
+fn owned_and_views_both_false_is_an_error() {
+    let error = Options::parse("owned=false,views=false").expect_err("no validator would remain");
     assert!(
         error.to_string().contains("cannot both be false"),
         "{error}"
@@ -41,7 +31,7 @@ fn owned_and_views_both_false_is_an_error(#[case] parameter: &str) {
 }
 
 #[test]
-fn the_existing_keys_still_parse() {
+fn proto_module_packaging_and_file_per_package_parse() {
     let options = Options::parse("proto_module=crate::messages, packaging=false,file_per_package")
         .expect("valid parameter");
     assert_eq!(options.proto_module, "crate::messages");

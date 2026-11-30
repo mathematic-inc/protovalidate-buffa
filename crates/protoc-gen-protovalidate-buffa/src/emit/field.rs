@@ -24,7 +24,7 @@ use crate::scan::{FieldKind, FieldValidator, Ignore};
     clippy::too_many_lines,
     reason = "codegen helper — one branch per FieldKind; splitting hurts readability"
 )]
-pub(crate) fn emit(
+pub(super) fn emit(
     field: &FieldValidator,
     index: &MessageIndex<'_>,
     shape: crate::emit::Shape,
@@ -106,7 +106,7 @@ pub(crate) fn emit(
             } else {
                 quote! { self.#accessor }
             };
-            blocks.push(quote! { if let Some(v) = #access { #checks } });
+            blocks.push(if_present(&quote! { v }, &access, checks));
         }
         FieldKind::Message { .. } | FieldKind::Wrapper(_) => {
             let ty = if field.is_group { "Group" } else { "Message" };
@@ -119,9 +119,11 @@ pub(crate) fn emit(
                 super::value::Presence::Explicit,
                 index,
             )?;
-            if !checks.is_empty() {
-                blocks.push(quote! { if let Some(inner) = self.#accessor.as_option() { #checks } });
-            }
+            blocks.push(if_present(
+                &quote! { inner },
+                &quote! { self.#accessor.as_option() },
+                checks,
+            ));
         }
         kind => {
             let site = RuleSite::field(name_lit, field.field_number, kind_to_field_type(kind));
@@ -155,6 +157,8 @@ pub(crate) fn emit(
         ));
     }
 
+    blocks.retain(|block| !block.is_empty());
+
     // IGNORE_IF_ZERO_VALUE: wrap all rule checks in a zero-value guard so
     // that default values bypass every constraint. The exact guard depends
     // on the field kind (`is_empty()` for string/bytes/repeated/map,
@@ -174,6 +178,7 @@ pub(crate) fn emit(
     // is present (i.e. non-default). This mirrors protovalidate's semantics:
     // a default-valued required field reports `required` and nothing else.
     if let Some(req) = required_block {
+        // No other rules: nothing to guard.
         if blocks.is_empty() {
             return Ok(req);
         }
@@ -191,6 +196,14 @@ pub(crate) fn emit(
     }
 
     Ok(quote! { #( #blocks )* })
+}
+
+/// `if let Some(<binding>) = <option> { <checks> }`, or nothing when there are no checks.
+fn if_present(binding: &TokenStream, option: &TokenStream, checks: TokenStream) -> TokenStream {
+    if checks.is_empty() {
+        return checks;
+    }
+    quote! { if let Some(#binding) = #option { #checks } }
 }
 
 /// Test the zero value of a field that does not track presence.

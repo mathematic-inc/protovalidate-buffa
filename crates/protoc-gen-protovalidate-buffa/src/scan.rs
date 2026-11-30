@@ -1277,17 +1277,9 @@ pub fn gather(request: &CodeGeneratorRequest) -> anyhow::Result<Vec<MessageValid
 
 fn idiomatic_field_names(parameter: &str) -> anyhow::Result<bool> {
     let mut enabled = false;
-    for part in parameter.split(',') {
-        let part = part.trim();
-        let (key, value) = part.split_once('=').unwrap_or((part, "true"));
-        if key.trim() == "idiomatic_field_names" {
-            enabled = match value.trim() {
-                "true" => true,
-                "false" => false,
-                value => {
-                    anyhow::bail!("idiomatic_field_names must be true or false, got {value:?}")
-                }
-            };
+    for (key, value) in crate::parameter::pairs(parameter) {
+        if key == "idiomatic_field_names" {
+            enabled = crate::parameter::flag(key, value)?;
         }
     }
     Ok(enabled)

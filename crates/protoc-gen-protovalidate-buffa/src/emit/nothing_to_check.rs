@@ -1,4 +1,5 @@
-//! Find the messages whose `validate()` can only return `Ok(())`.
+//! Find the messages that have nothing to check: their `validate()` can only
+//! return `Ok(())`.
 //!
 //! Such a message needs no scaffolding, and a validator that holds it needs no
 //! call to it. The check errs toward "has something to check": a message that
@@ -6,9 +7,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::scan::{FieldKind, FieldValidator, MessageValidators, OneofValidator, StandardRules};
+use crate::scan::{FieldValidator, MessageValidators, OneofValidator, StandardRules};
 
-use super::value::validated_message;
+use super::value::{validated_message, value_kinds};
 
 /// The names of the messages in `messages` that have nothing to check.
 ///
@@ -18,10 +19,10 @@ use super::value::validated_message;
 ///
 /// The result is the largest such set, so a recursive message with no rules
 /// has nothing to check, and so has each message of a cycle without rules.
-pub(super) fn trivial_messages(messages: &[MessageValidators]) -> HashSet<&str> {
+pub(super) fn messages_with_nothing_to_check(messages: &[MessageValidators]) -> HashSet<&str> {
     let known: HashSet<&str> = messages.iter().map(|m| m.proto_name.as_str()).collect();
     let mut holders: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut checked: HashSet<&str> = HashSet::new();
+    let mut something_to_check: HashSet<&str> = HashSet::new();
     let mut pending: Vec<&str> = Vec::new();
     for message in messages {
         let name = message.proto_name.as_str();
@@ -30,35 +31,29 @@ pub(super) fn trivial_messages(messages: &[MessageValidators]) -> HashSet<&str> 
             holders.entry(held).or_default().push(name);
             unknown_held |= !known.contains(held);
         }
-        if (unknown_held || has_rules(message)) && checked.insert(name) {
+        if (unknown_held || has_rules(message)) && something_to_check.insert(name) {
             pending.push(name);
         }
     }
     while let Some(name) = pending.pop() {
         for &holder in holders.get(name).into_iter().flatten() {
-            if checked.insert(holder) {
+            if something_to_check.insert(holder) {
                 pending.push(holder);
             }
         }
     }
-    known.difference(&checked).copied().collect()
+    known.difference(&something_to_check).copied().collect()
 }
 
-/// The messages that `message` calls `validate()` on: those that a field, a
-/// repeated item, a map value or a oneof variant holds. These are the values that
-/// `field::emit` and `oneof::emit` pass to `value::emit` as a message.
+/// The messages whose `validate()` the validator of `message` can call: each
+/// message among the [`value_kinds`] of a field or a oneof variant.
 fn held_messages(message: &MessageValidators) -> impl Iterator<Item = &str> {
     message
         .field_rules
         .iter()
         .chain(message.oneof_rules.iter().flat_map(|oneof| &oneof.fields))
-        .filter_map(|field| {
-            validated_message(match &field.field_type {
-                FieldKind::Repeated(item) => item,
-                FieldKind::Map { value, .. } => value,
-                kind => kind,
-            })
-        })
+        .flat_map(|field| value_kinds(&field.field_type))
+        .filter_map(validated_message)
 }
 
 /// Whether the message has any rule at all, including rule options that

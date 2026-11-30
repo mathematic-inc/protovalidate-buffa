@@ -68,9 +68,7 @@ pub(super) fn emit(
             cel::this_binding_for_kind_with(inner, &access, Some(schemas)).as_ref(),
         ));
     }
-    if let Some(message) = validated_message(kind)
-        && !index.trivial.contains(message)
-    {
+    if index.calls_validate(kind) {
         checks.push(recurse(value, site));
     }
     if checks.is_empty() {
@@ -171,7 +169,19 @@ pub(super) fn emit_custom(
     checks
 }
 
-/// The message that a validator checks through its own `validate()`, for a value of this kind.
+/// The kinds of the values that the emitters pass to [`emit`] for a field of this
+/// kind: the item of a repeated field, the key and the value of a map, the value of
+/// an optional field, or the field itself.
+pub(super) fn value_kinds(kind: &FieldKind) -> impl Iterator<Item = &FieldKind> {
+    let (first, second) = match kind {
+        FieldKind::Repeated(inner) | FieldKind::Optional(inner) => (inner.as_ref(), None),
+        FieldKind::Map { key, value } => (key.as_ref(), Some(value.as_ref())),
+        kind => (kind, None),
+    };
+    std::iter::once(first).chain(second)
+}
+
+/// The message whose `validate()` a validator calls for a value of this kind.
 /// Well-known types have no generated validator.
 pub(super) fn validated_message(kind: &FieldKind) -> Option<&str> {
     match kind {

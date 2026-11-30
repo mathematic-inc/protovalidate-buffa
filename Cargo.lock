@@ -891,6 +891,7 @@ dependencies = [
  "protovalidate-buffa",
  "protovalidate-buffa-protos",
  "quote",
+ "rstest",
  "syn 3.0.10",
 ]
 

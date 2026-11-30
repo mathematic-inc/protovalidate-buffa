@@ -27,6 +27,7 @@ protovalidate-buffa-protos = { path = "../protovalidate-buffa-protos", version =
 # Exercise Connect handlers against the generated request views.
 connectrpc = { version = "0.9.1", default-features = false }
 protovalidate-buffa = { path = "../protovalidate-buffa", version = "0.8.0", default-features = false, features = ["connect"] }
+rstest = { version = "0.29.1", default-features = false }
 
 [build-dependencies]
 anyhow = "1.0.105"

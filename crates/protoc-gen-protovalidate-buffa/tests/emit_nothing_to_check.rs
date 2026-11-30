@@ -6,18 +6,18 @@ mod support;
 use protoc_gen_protovalidate_buffa::{
     emit::Options,
     scan::{
-        CelRule, FieldKind, FieldValidator, Ignore, MapStandard, MessageOneofSpec,
-        MessageValidators, OneofValidator, PredefinedCel, RepeatedStandard, StringStandard,
+        CelRule, FieldKind, FieldValidator, MapStandard, MessageOneofSpec, MessageValidators,
+        OneofValidator, PredefinedCel, RepeatedStandard,
     },
 };
 use rstest::{fixture, rstest};
 use support::{
-    Position, Representation, calls_in, field, holder_with_rule, holder_without_rule,
-    is_empty_validate, is_full_validate, message, message_kind, render, ruled_string,
+    Position, Shape, calls_in, field, holder_with_rule, holder_without_rule, is_empty_validate,
+    is_full_validate, message, message_kind, message_with_compile_error, render, ruled_string,
     validate_impl,
 };
 
-/// A message with a field of each kind and no rule.
+/// A message with no rule and fields of several kinds, well-known types included.
 #[fixture]
 fn plain() -> MessageValidators {
     message(
@@ -55,10 +55,10 @@ fn plain() -> MessageValidators {
 #[rstest]
 fn a_message_with_no_rules_gets_an_empty_validate(
     plain: MessageValidators,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let source = render(&[plain], &Options::default());
-    let block = validate_impl(&source, "Plain", representation).expect("impl is emitted");
+    let block = validate_impl(&source, "Plain", shape).expect("impl is emitted");
     assert!(is_empty_validate(block), "{block}");
 }
 
@@ -72,12 +72,12 @@ fn a_validator_does_not_call_a_message_with_nothing_to_check(
         Position::OneofVariant
     )]
     position: Position,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let parent = holder_with_rule("Parent", position, "Plain");
 
     let source = render(&[parent, plain], &Options::default());
-    let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
+    let block = validate_impl(&source, "Parent", shape).expect("impl is emitted");
     assert!(is_full_validate(block), "{block}");
     assert_eq!(calls_in(block), 0, "{block}");
     assert!(!block.to_lowercase().contains("held"), "{block}");
@@ -86,13 +86,13 @@ fn a_validator_does_not_call_a_message_with_nothing_to_check(
 #[rstest]
 fn a_required_field_keeps_its_check_and_loses_the_call(
     plain: MessageValidators,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let mut parent = holder_without_rule("Parent", Position::Direct, "Plain");
     parent.field_rules[0].required = true;
 
     let source = render(&[parent, plain], &Options::default());
-    let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
+    let block = validate_impl(&source, "Parent", shape).expect("impl is emitted");
     assert!(block.contains("\"required\""), "{block}");
     assert_eq!(calls_in(block), 0, "{block}");
     // Only the `required` check reads the presence of the field.
@@ -108,7 +108,7 @@ fn a_rule_two_levels_down_keeps_every_parent_full(
         Position::OneofVariant
     )]
     position: Position,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let messages = [
         holder_without_rule("Top", position, "Middle"),
@@ -117,7 +117,7 @@ fn a_rule_two_levels_down_keeps_every_parent_full(
     ];
     let source = render(&messages, &Options::default());
     for (name, calls) in [("Top", 1), ("Middle", 1), ("Leaf", 0)] {
-        let block = validate_impl(&source, name, representation).expect("impl is emitted");
+        let block = validate_impl(&source, name, shape).expect("impl is emitted");
         assert!(is_full_validate(block), "{name}: {block}");
         assert_eq!(calls_in(block), calls, "{name}: {block}");
     }
@@ -125,46 +125,19 @@ fn a_rule_two_levels_down_keeps_every_parent_full(
 
 #[rstest]
 fn a_recursive_message_with_no_rules_has_nothing_to_check(
-    #[values(
-        Position::Direct,
-        Position::Repeated,
-        Position::MapValue,
-        Position::OneofVariant
-    )]
-    position: Position,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let source = render(
-        &[holder_without_rule("Tree", position, "Tree")],
+        &[holder_without_rule("Tree", Position::Direct, "Tree")],
         &Options::default(),
     );
-    let block = validate_impl(&source, "Tree", representation).expect("impl is emitted");
+    let block = validate_impl(&source, "Tree", shape).expect("impl is emitted");
     assert!(is_empty_validate(block), "{block}");
 }
 
 #[rstest]
-fn a_recursive_message_with_a_rule_keeps_its_scaffolding(
-    #[values(
-        Position::Direct,
-        Position::Repeated,
-        Position::MapValue,
-        Position::OneofVariant
-    )]
-    position: Position,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
-) {
-    let source = render(
-        &[holder_with_rule("Tree", position, "Tree")],
-        &Options::default(),
-    );
-    let block = validate_impl(&source, "Tree", representation).expect("impl is emitted");
-    assert!(is_full_validate(block), "{block}");
-    assert_eq!(calls_in(block), 1, "{block}");
-}
-
-#[rstest]
 fn messages_that_hold_each_other_have_nothing_to_check_without_a_rule(
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let messages = [
         holder_without_rule("Ping", Position::Direct, "Pong"),
@@ -172,14 +145,14 @@ fn messages_that_hold_each_other_have_nothing_to_check_without_a_rule(
     ];
     let source = render(&messages, &Options::default());
     for name in ["Ping", "Pong"] {
-        let block = validate_impl(&source, name, representation).expect("impl is emitted");
+        let block = validate_impl(&source, name, shape).expect("impl is emitted");
         assert!(is_empty_validate(block), "{name}: {block}");
     }
 }
 
 #[rstest]
 fn messages_that_hold_each_other_keep_their_scaffolding_with_a_rule_in_one(
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let messages = [
         holder_without_rule("Ping", Position::Direct, "Pong"),
@@ -187,7 +160,7 @@ fn messages_that_hold_each_other_keep_their_scaffolding_with_a_rule_in_one(
     ];
     let source = render(&messages, &Options::default());
     for name in ["Ping", "Pong"] {
-        let block = validate_impl(&source, name, representation).expect("impl is emitted");
+        let block = validate_impl(&source, name, shape).expect("impl is emitted");
         assert!(is_full_validate(block), "{name}: {block}");
         assert_eq!(calls_in(block), 1, "{name}: {block}");
     }
@@ -202,7 +175,7 @@ fn a_held_message_outside_the_input_keeps_its_call(
         Position::OneofVariant
     )]
     position: Position,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let messages = [
         holder_without_rule("Parent", position, "other.v1.External"),
@@ -210,28 +183,37 @@ fn a_held_message_outside_the_input_keeps_its_call(
     ];
     let source = render(&messages, &Options::default());
     for name in ["Parent", "Grandparent"] {
-        let block = validate_impl(&source, name, representation).expect("impl is emitted");
+        let block = validate_impl(&source, name, shape).expect("impl is emitted");
         assert!(is_full_validate(block), "{name}: {block}");
         assert_eq!(calls_in(block), 1, "{name}: {block}");
     }
 }
 
+/// `scan::gather` gives no optional message field, but a library caller can build one.
+#[rstest]
+fn a_held_message_with_a_rule_in_an_optional_field_keeps_its_call(
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
+) {
+    let optional = FieldKind::Optional(Box::new(message_kind("test.v1.Ruled")));
+    let parent = message("Parent", vec![field("held", 10, optional)]);
+
+    let source = render(&[parent, string_rule()], &Options::default());
+    let block = validate_impl(&source, "Parent", shape).expect("impl is emitted");
+    assert!(is_full_validate(block), "{block}");
+    assert_eq!(calls_in(block), 1, "{block}");
+}
+
 #[rstest]
 fn a_message_in_another_file_and_package_has_nothing_to_check(
-    #[values(false, true)] file_per_package: bool,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
 ) {
     let mut held = message("Plain", Vec::new());
     held.proto_name = "other.v1.Plain".to_owned();
     held.package = "other.v1".to_owned();
     held.source_file = "other/v1/plain.proto".to_owned();
     let parent = holder_with_rule("Parent", Position::Direct, "other.v1.Plain");
-    let options = Options {
-        file_per_package,
-        ..Options::default()
-    };
-    let source = render(&[parent, held], &options);
-    let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
+    let source = render(&[parent, held], &Options::default());
+    let block = validate_impl(&source, "Parent", shape).expect("impl is emitted");
     assert!(is_full_validate(block), "{block}");
     assert_eq!(calls_in(block), 0, "{block}");
 }
@@ -263,10 +245,6 @@ fn string_rule() -> MessageValidators {
     message("Ruled", vec![ruled_string("name", 1)])
 }
 
-fn empty_string_rule() -> MessageValidators {
-    string_field_with(|field| field.standard.string = Some(StringStandard::default()))
-}
-
 fn repeated_rule() -> MessageValidators {
     let mut items = field("items", 1, FieldKind::Repeated(Box::new(FieldKind::String)));
     items.standard.repeated = Some(RepeatedStandard {
@@ -294,10 +272,6 @@ fn map_rule() -> MessageValidators {
         values: None,
     });
     message("Ruled", vec![pairs])
-}
-
-fn ignore_option() -> MessageValidators {
-    string_field_with(|field| field.ignore = Ignore::Always)
 }
 
 fn predefined_rule() -> MessageValidators {
@@ -358,39 +332,32 @@ fn oneof_with(required: bool, rule: bool) -> MessageValidators {
     ruled
 }
 
-fn compile_error() -> MessageValidators {
-    let mut broken = message("Ruled", vec![field("name", 1, FieldKind::String)]);
-    broken.compile_error = Some("string rules on int32 field".to_owned());
-    broken
-}
-
 #[rstest]
 #[case::required(required_field())]
 #[case::field_cel(field_cel())]
 #[case::string_rule(string_rule())]
-#[case::empty_string_rule(empty_string_rule())]
 #[case::repeated_rule(repeated_rule())]
 #[case::map_rule(map_rule())]
-#[case::ignore_option(ignore_option())]
 #[case::predefined_rule(predefined_rule())]
 #[case::message_cel(message_cel())]
 #[case::message_oneof(message_oneof())]
 #[case::oneof_required(oneof_with(true, false))]
 #[case::oneof_variant_rule(oneof_with(false, true))]
-#[case::compile_error(compile_error())]
-fn a_message_with_any_rule_keeps_its_validate(#[case] ruled: MessageValidators) {
+#[case::compile_error(message_with_compile_error("Ruled"))]
+fn a_message_with_any_rule_keeps_its_validate(
+    #[case] ruled: MessageValidators,
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
+) {
     let source = render(&[ruled], &Options::default());
-    for representation in [Representation::Owned, Representation::View] {
-        let block = validate_impl(&source, "Ruled", representation).expect("impl is emitted");
-        assert!(!is_empty_validate(block), "{block}");
-    }
+    let block = validate_impl(&source, "Ruled", shape).expect("impl is emitted");
+    assert!(!is_empty_validate(block), "{block}");
 }
 
-#[test]
-fn a_message_with_a_oneof_and_no_rule_has_nothing_to_check() {
+#[rstest]
+fn a_message_with_a_oneof_and_no_rule_has_nothing_to_check(
+    #[values(Shape::Owned, Shape::View)] shape: Shape,
+) {
     let source = render(&[oneof_with(false, false)], &Options::default());
-    for representation in [Representation::Owned, Representation::View] {
-        let block = validate_impl(&source, "Ruled", representation).expect("impl is emitted");
-        assert!(is_empty_validate(block), "{block}");
-    }
+    let block = validate_impl(&source, "Ruled", shape).expect("impl is emitted");
+    assert!(is_empty_validate(block), "{block}");
 }

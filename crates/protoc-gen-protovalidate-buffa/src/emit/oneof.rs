@@ -6,14 +6,8 @@ use anyhow::Result;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use super::MessageIndex;
+use super::{MessageIndex, Shape};
 use crate::scan::{FieldKind, FieldValidator, OneofValidator};
-
-#[derive(Clone, Copy)]
-enum Representation {
-    Owned,
-    View,
-}
 
 /// Emit the validation snippet for a single oneof.
 ///
@@ -30,29 +24,17 @@ enum Representation {
 pub fn emit(v: &OneofValidator) -> Result<TokenStream> {
     emit_for(
         v,
-        Representation::Owned,
+        Shape::Owned,
         &MessageIndex {
             schemas: &crate::emit::cel::SchemaIndex::new(),
-            trivial: &HashSet::new(),
+            nothing_to_check: &HashSet::new(),
         },
     )
 }
 
-pub(super) fn emit_for_shape(
+pub(super) fn emit_for(
     v: &OneofValidator,
-    shape: super::Shape,
-    index: &MessageIndex<'_>,
-) -> Result<TokenStream> {
-    let representation = match shape {
-        super::Shape::Owned => Representation::Owned,
-        super::Shape::View => Representation::View,
-    };
-    emit_for(v, representation, index)
-}
-
-fn emit_for(
-    v: &OneofValidator,
-    representation: Representation,
+    shape: Shape,
     index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
     let has_required = v.required;
@@ -61,7 +43,7 @@ fn emit_for(
     let accessor = crate::emit::field_ident(&v.rust_name);
     let name_lit = &v.name;
     let enumeration = to_pascal_case(&v.name);
-    let view = matches!(representation, Representation::View);
+    let view = shape == Shape::View;
     let variant_of = |f: &FieldValidator| {
         variant_path(
             None,

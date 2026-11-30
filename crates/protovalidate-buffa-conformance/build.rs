@@ -203,74 +203,43 @@ fn write_emit_option_fixtures(
     protoc: &str,
     protoc_include: &std::path::Path,
 ) {
-    let source = "emit_options/messages.proto";
-    let fds_path = out_dir.join("emit_options.fds");
-    let status = std::process::Command::new(protoc)
-        .arg(format!("--descriptor_set_out={}", fds_path.display()))
-        .arg("--include_imports")
-        .arg(format!("-I{}", proto_root.display()))
-        .arg(format!("-I{}", protoc_include.display()))
-        .arg(source)
-        .status()
-        .expect("run protoc for emit-option fixtures");
-    assert!(status.success(), "emit-option fixture protoc failed");
-    let fds = FileDescriptorSet::decode_from_slice(
-        &std::fs::read(&fds_path).expect("read emit-option descriptors"),
-    )
-    .expect("decode emit-option descriptors");
+    let sources = ["emit_options/messages.proto"];
+    let (fds_path, fds) = compile_descriptors(
+        out_dir,
+        "emit_options",
+        &sources,
+        proto_root,
+        protoc,
+        protoc_include,
+    );
     let request = CodeGeneratorRequest {
-        file_to_generate: vec![source.to_string()],
+        file_to_generate: sources.iter().map(|s| (*s).to_string()).collect(),
         proto_file: fds.file,
         ..Default::default()
     };
     let scanned =
         protoc_gen_protovalidate_buffa::scan::gather(&request).expect("scan emit-option fixtures");
-    let defaults = protoc_gen_protovalidate_buffa::emit::Options::default();
     let mut mounts = proc_macro2::TokenStream::new();
     for (name, owned, views) in [
         ("defaults", true, true),
         ("owned_only", true, false),
         ("views_only", false, true),
     ] {
-        let directory = out_dir.join("emit_options").join(name);
-        let messages = directory.join("messages");
-        buffa_build::Config::new()
-            .descriptor_set(&fds_path)
-            .files(&[source])
-            .out_dir(&messages)
-            .include_file("mod.rs")
-            .compile()
-            .expect("generate buffa emit-option fixtures");
         let options = protoc_gen_protovalidate_buffa::emit::Options {
             proto_module: format!("crate::generated::{name}::proto"),
             owned,
             views,
-            ..defaults.clone()
+            ..Default::default()
         };
-        let validators = directory.join("validators");
-        std::fs::create_dir_all(&validators).expect("create emit-option validators directory");
-        for file in protoc_gen_protovalidate_buffa::emit::render_with_options(&scanned, &options)
-            .expect("render emit-option validators")
-        {
-            std::fs::write(
-                validators.join(file.name.expect("generated name")),
-                file.content.expect("generated content"),
-            )
-            .expect("write emit-option validators");
-        }
-        let module = quote::format_ident!("{name}");
-        let messages = messages.join("mod.rs");
-        let messages = messages.to_str().expect("UTF-8 messages path");
-        let validators = validators.join("mod.rs");
-        let validators = validators.to_str().expect("UTF-8 validators path");
-        mounts.extend(quote::quote! {
-            pub(crate) mod #module {
-                #[path = #messages]
-                pub(crate) mod proto;
-                #[path = #validators]
-                mod validators;
-            }
-        });
+        mounts.extend(write_fixture_variant(
+            &out_dir.join("emit_options").join(name),
+            name,
+            &fds_path,
+            &sources,
+            false,
+            &scanned,
+            &options,
+        ));
     }
     std::fs::write(out_dir.join("emit_option_mounts.rs"), mounts.to_string())
         .expect("write emit-option mounts");
@@ -284,32 +253,16 @@ fn write_field_name_fixtures(
     protoc_include: &std::path::Path,
 ) {
     let sources = ["field_names/names.proto", "field_names/collisions.proto"];
-    let fds_path = out_dir.join("field_names.fds");
-    let status = std::process::Command::new(protoc)
-        .arg(format!("--descriptor_set_out={}", fds_path.display()))
-        .arg("--include_imports")
-        .arg(format!("-I{}", proto_root.display()))
-        .arg(format!("-I{}", protoc_include.display()))
-        .args(sources)
-        .status()
-        .expect("run protoc for field-name fixtures");
-    assert!(status.success(), "field-name fixture protoc failed");
-    let fds = FileDescriptorSet::decode_from_slice(
-        &std::fs::read(&fds_path).expect("read naming descriptors"),
-    )
-    .expect("decode naming descriptors");
+    let (fds_path, fds) = compile_descriptors(
+        out_dir,
+        "field_names",
+        &sources,
+        proto_root,
+        protoc,
+        protoc_include,
+    );
     let mut mounts = proc_macro2::TokenStream::new();
     for (mode, idiomatic) in [("verbatim", false), ("idiomatic", true)] {
-        let directory = out_dir.join("field_names").join(mode);
-        let messages = directory.join("messages");
-        buffa_build::Config::new()
-            .descriptor_set(&fds_path)
-            .files(&sources)
-            .out_dir(&messages)
-            .include_file("mod.rs")
-            .idiomatic_field_names(idiomatic)
-            .compile()
-            .expect("generate buffa field-name fixtures");
         let request = CodeGeneratorRequest {
             file_to_generate: sources.iter().map(|s| (*s).to_string()).collect(),
             proto_file: fds.file.clone(),
@@ -322,33 +275,102 @@ fn write_field_name_fixtures(
             proto_module: format!("crate::{mode}::proto"),
             ..Default::default()
         };
-        let validators = directory.join("validators");
-        std::fs::create_dir_all(&validators).expect("create naming validators directory");
-        for file in protoc_gen_protovalidate_buffa::emit::render_with_options(&scanned, &options)
-            .expect("render field-name validators")
-        {
-            std::fs::write(
-                validators.join(file.name.expect("generated name")),
-                file.content.expect("generated content"),
-            )
-            .expect("write field-name validators");
-        }
-        let module = quote::format_ident!("{mode}");
-        let messages = messages.join("mod.rs");
-        let messages = messages.to_str().expect("UTF-8 messages path");
-        let validators = validators.join("mod.rs");
-        let validators = validators.to_str().expect("UTF-8 validators path");
-        mounts.extend(quote::quote! {
-            mod #module {
-                #[path = #messages]
-                pub(crate) mod proto;
-                #[path = #validators]
-                mod validators;
-            }
-        });
+        mounts.extend(write_fixture_variant(
+            &out_dir.join("field_names").join(mode),
+            mode,
+            &fds_path,
+            &sources,
+            idiomatic,
+            &scanned,
+            &options,
+        ));
     }
     std::fs::write(out_dir.join("field_name_mounts.rs"), mounts.to_string())
         .expect("write field-name mounts");
+}
+
+/// Run protoc over `sources` into `<out_dir>/<name>.fds`, and decode the result.
+fn compile_descriptors(
+    out_dir: &std::path::Path,
+    name: &str,
+    sources: &[&str],
+    proto_root: &std::path::Path,
+    protoc: &str,
+    protoc_include: &std::path::Path,
+) -> (PathBuf, FileDescriptorSet) {
+    let fds_path = out_dir.join(format!("{name}.fds"));
+    let status = std::process::Command::new(protoc)
+        .arg(format!("--descriptor_set_out={}", fds_path.display()))
+        .arg("--include_imports")
+        .arg(format!("-I{}", proto_root.display()))
+        .arg(format!("-I{}", protoc_include.display()))
+        .args(sources)
+        .status()
+        .unwrap_or_else(|error| panic!("run protoc for {name} fixtures: {error}"));
+    assert!(status.success(), "{name} fixture protoc failed");
+    let fds = FileDescriptorSet::decode_from_slice(
+        &std::fs::read(&fds_path)
+            .unwrap_or_else(|error| panic!("read {name} descriptors: {error}")),
+    )
+    .unwrap_or_else(|error| panic!("decode {name} descriptors: {error}"));
+    (fds_path, fds)
+}
+
+/// Write the Buffa types and the validators of one fixture variant to `directory`, and
+/// return a module `<module>` that mounts them as `proto` and `validators`.
+fn write_fixture_variant(
+    directory: &std::path::Path,
+    module: &str,
+    fds_path: &std::path::Path,
+    sources: &[&str],
+    idiomatic_field_names: bool,
+    scanned: &[protoc_gen_protovalidate_buffa::scan::MessageValidators],
+    options: &protoc_gen_protovalidate_buffa::emit::Options,
+) -> proc_macro2::TokenStream {
+    let messages = directory.join("messages");
+    buffa_build::Config::new()
+        .descriptor_set(fds_path)
+        .files(sources)
+        .out_dir(&messages)
+        .include_file("mod.rs")
+        .idiomatic_field_names(idiomatic_field_names)
+        .compile()
+        .unwrap_or_else(|error| panic!("generate buffa {module} fixtures: {error}"));
+    let validators = directory.join("validators");
+    write_generated(
+        &validators,
+        protoc_gen_protovalidate_buffa::emit::render_with_options(scanned, options)
+            .unwrap_or_else(|error| panic!("render {module} validators: {error}")),
+    );
+    let module = quote::format_ident!("{module}");
+    let messages = messages.join("mod.rs");
+    let messages = messages.to_str().expect("UTF-8 messages path");
+    let validators = validators.join("mod.rs");
+    let validators = validators.to_str().expect("UTF-8 validators path");
+    quote::quote! {
+        pub(crate) mod #module {
+            #[path = #messages]
+            pub(crate) mod proto;
+            #[path = #validators]
+            mod validators;
+        }
+    }
+}
+
+/// Write each generated file into `directory`.
+fn write_generated(
+    directory: &std::path::Path,
+    files: Vec<buffa_codegen::generated::compiler::code_generator_response::File>,
+) {
+    std::fs::create_dir_all(directory)
+        .unwrap_or_else(|error| panic!("create {}: {error}", directory.display()));
+    for file in files {
+        std::fs::write(
+            directory.join(file.name.expect("generated file name")),
+            file.content.expect("generated file content"),
+        )
+        .unwrap_or_else(|error| panic!("write into {}: {error}", directory.display()));
+    }
 }
 
 fn write_module_tree_fixtures(
@@ -395,18 +417,11 @@ fn write_module_tree_fixtures(
             },
         ),
     ] {
-        let destination = fixture_dir.join(directory);
-        std::fs::create_dir_all(&destination).expect("create module-tree fixture directory");
-        let files =
+        write_generated(
+            &fixture_dir.join(directory),
             protoc_gen_protovalidate_buffa::emit::render_with_options(&validators, &options)
-                .expect("module-tree validator generation failed");
-        for file in files {
-            std::fs::write(
-                destination.join(file.name.expect("generated file name")),
-                file.content.expect("generated file content"),
-            )
-            .expect("write module-tree fixture");
-        }
+                .expect("module-tree validator generation failed"),
+        );
     }
 
     // Mount each generator's actual module root. Per-package wrappers or
