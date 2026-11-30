@@ -241,12 +241,50 @@ emit::Options {
 }
 ```
 
-Code that previously constructed `Options` with only `proto_module` must add
-`..Default::default()` or set both new fields explicitly.
+Build `Options` with `..Default::default()`, so that a new option does not
+break your code.
 
 Two [runnable examples](examples/packaging/) demonstrate per-source output and
 per-package output with an enum from another package. Both
 exercise validation on owned messages and borrowed views.
+
+### Emit fewer validators
+
+Three options decide which `impl Validate` blocks the plugin emits. Each takes
+`true` or `false`, and the bare name means `true`.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `fast_path` | `true` | A message with no rules, and no held message with rules, gets a `validate()` that returns `Ok(())`. A validator that holds it does not call it. |
+| `owned` | `true` | `false` skips the `impl Validate` of each owned message. |
+| `views` | `true` | `false` skips the `impl Validate` of each view type. |
+
+`#[connect_impl]` validates only the request view. It needs the view
+implementations and never calls the owned ones, so a server that validates
+through it can set `owned=false`. Code that calls `validate()` on an owned
+message needs `owned=true`. `owned=false` with `views=false` fails generation,
+because no validator would remain.
+
+The fast path knows only the messages that the plugin receives. A held message
+that the plugin does not receive keeps its call, so it needs its own `Validate`
+implementation. Give the plugin every message that a validated message holds.
+
+```yaml
+- local: protoc-gen-protovalidate-buffa
+  out: gen/protovalidate
+  strategy: all
+  opt: [owned=false]
+```
+
+For in-process generation, set the fields of `emit::Options`, or read the same
+`opt:` list with `emit::Options::parse`:
+
+```rust
+emit::Options {
+    owned: false,
+    ..Default::default()
+}
+```
 
 ### Annotate and validate a request
 
@@ -286,7 +324,8 @@ impl UserService for UserServiceImpl {
 and `request.reborrow()` for `OwnedView` parameters. It uses the generated
 view's `Validate` implementation without converting the request to an owned
 message. Regenerate validators with the current codegen plugin to include
-view implementations.
+view implementations. A server that validates only through the macro does not
+need the owned implementations: see [Emit fewer validators](#emit-fewer-validators).
 
 ## Error model
 

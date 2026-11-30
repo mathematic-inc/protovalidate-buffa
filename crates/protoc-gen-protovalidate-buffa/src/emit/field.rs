@@ -1,7 +1,9 @@
 //! Emit per-field validation code for scalar types, enums, bytes, repeated,
 //! map, and message-field recursion.
 
+use super::MessageIndex;
 use super::rule_site::{RuleSite, field_path_scalar, kind_to_field_type};
+use super::value::validated_message;
 use anyhow::Result;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -25,9 +27,10 @@ use crate::scan::{FieldKind, FieldValidator, Ignore};
 )]
 pub(crate) fn emit(
     field: &FieldValidator,
-    schemas: &crate::emit::cel::SchemaIndex,
+    index: &MessageIndex<'_>,
     shape: crate::emit::Shape,
 ) -> Result<TokenStream> {
+    let schemas = index.schemas;
     if matches!(field.ignore, Ignore::Always) {
         return Ok(quote! {});
     }
@@ -68,7 +71,7 @@ pub(crate) fn emit(
                 kind_to_field_type(inner),
                 field.standard.repeated.as_ref().unwrap_or(&default),
                 inner,
-                schemas,
+                index,
             )?);
         }
         FieldKind::Map { key, value } => {
@@ -86,7 +89,7 @@ pub(crate) fn emit(
                 field.standard.map.as_ref().unwrap_or(&default),
                 key,
                 value,
-                schemas,
+                index,
             )?);
         }
         FieldKind::Optional(inner) => {
@@ -97,7 +100,7 @@ pub(crate) fn emit(
                 Some(field),
                 &site,
                 super::value::Presence::Explicit,
-                schemas,
+                index,
             )?;
             let access = if matches!(inner.as_ref(), FieldKind::String | FieldKind::Bytes) {
                 quote! { self.#accessor.as_deref() }
@@ -115,9 +118,14 @@ pub(crate) fn emit(
                 Some(field),
                 &site,
                 super::value::Presence::Explicit,
-                schemas,
+                index,
             )?;
-            blocks.push(quote! { if let Some(inner) = self.#accessor.as_option() { #checks } });
+            // A held message with nothing to check has no check. A well-known type with no
+            // rules keeps its empty block, so that `fast_path=false` stays unchanged.
+            let skipped = checks.is_empty() && validated_message(&field.field_type).is_some();
+            if !skipped {
+                blocks.push(quote! { if let Some(inner) = self.#accessor.as_option() { #checks } });
+            }
         }
         kind => {
             let site = RuleSite::field(name_lit, field.field_number, kind_to_field_type(kind));
@@ -128,7 +136,7 @@ pub(crate) fn emit(
                 Some(field),
                 &site,
                 super::value::Presence::Explicit,
-                schemas,
+                index,
             )?);
         }
     }
@@ -170,6 +178,9 @@ pub(crate) fn emit(
     // is present (i.e. non-default). This mirrors protovalidate's semantics:
     // a default-valued required field reports `required` and nothing else.
     if let Some(req) = required_block {
+        if blocks.is_empty() {
+            return Ok(req);
+        }
         let guard = match &field.field_type {
             FieldKind::Message { .. } | FieldKind::Wrapper(_) => {
                 Some(quote! { self.#accessor.is_set() })

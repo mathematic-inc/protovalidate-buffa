@@ -1,6 +1,8 @@
 //! Orchestrate the emit phase: group scanned validators by source `.proto`
 //! file or package, with optional module packaging.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use buffa_codegen::generated::compiler::code_generator_response::File;
 use proc_macro2::TokenStream;
@@ -25,6 +27,10 @@ use crate::scan::MessageValidators;
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent `opt:` key of the plugin"
+)]
 pub struct Options {
     /// Rust module path under which the protobuf message types live —
     /// the `mod.rs` packaging file emits `pub(crate) use <proto_module>::<pkg>::*;`
@@ -40,6 +46,22 @@ pub struct Options {
     /// use the package name as the filename stem, or `__buffa` for the unnamed
     /// package, matching Buffa. Independent of [`Self::packaging`].
     pub file_per_package: bool,
+    /// Emit `impl Validate` for each owned message (default: `true`).
+    /// `#[connect_impl]` validates views only, so a server that validates through
+    /// it can set this to `false`. [`Self::owned`] and [`Self::views`] cannot both
+    /// be `false`.
+    pub owned: bool,
+    /// Emit `impl Validate` for each view type (default: `true`).
+    /// `#[connect_impl]` needs it for each request message and each message that
+    /// a request holds. [`Self::owned`] and [`Self::views`] cannot both be `false`.
+    pub views: bool,
+    /// Give a message with nothing to check an empty `validate()` (default: `true`).
+    /// A message has nothing to check when it has no rules and holds only
+    /// messages with nothing to check. A validator that holds such a message does
+    /// not call it. A held message that is not in the messages given to
+    /// [`render_with_options`] keeps its call. When `false`, every message gets the
+    /// same full `validate()`.
+    pub fast_path: bool,
 }
 
 impl Default for Options {
@@ -48,7 +70,84 @@ impl Default for Options {
             proto_module: "crate::proto".to_string(),
             packaging: true,
             file_per_package: false,
+            owned: true,
+            views: true,
+            fast_path: true,
         }
+    }
+}
+
+impl Options {
+    /// Parse the `opt:` list of `buf.gen.yaml`: comma-separated `key=value` pairs
+    /// and bare flags. A bare flag means `true`. Unknown keys are ignored, so
+    /// callers can pass options that a later version adds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use protoc_gen_protovalidate_buffa::emit::Options;
+    ///
+    /// let options = Options::parse("packaging=false,owned=false")?;
+    /// assert!(!options.packaging && !options.owned);
+    /// assert!(options.views && options.fast_path);
+    /// assert!(Options::parse("owned=false,views=false").is_err());
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a flag is not `true` or `false`, or if
+    /// [`Self::owned`] and [`Self::views`] are both `false`.
+    pub fn parse(parameter: &str) -> Result<Self> {
+        let mut opts = Self::default();
+        for part in parameter.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let (key, value) = part.split_once('=').unwrap_or((part, "true"));
+            match key.trim() {
+                "proto_module" if part.contains('=') => {
+                    opts.proto_module = value.trim().to_string();
+                }
+                key @ ("packaging" | "file_per_package" | "owned" | "views" | "fast_path") => {
+                    let flag = match key {
+                        "packaging" => &mut opts.packaging,
+                        "file_per_package" => &mut opts.file_per_package,
+                        "owned" => &mut opts.owned,
+                        "views" => &mut opts.views,
+                        _ => &mut opts.fast_path,
+                    };
+                    *flag = match value.trim() {
+                        "true" => true,
+                        "false" => false,
+                        value => anyhow::bail!("{key} must be true or false, got {value:?}"),
+                    };
+                }
+                _ => {}
+            }
+        }
+        opts.check()?;
+        Ok(opts)
+    }
+
+    fn check(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.owned || self.views,
+            "owned and views cannot both be false: the plugin would emit no validators"
+        );
+        Ok(())
+    }
+
+    /// The representations that get an `impl Validate`, owned first.
+    fn shapes(&self) -> Vec<Shape> {
+        [
+            self.owned.then_some(Shape::Owned),
+            self.views.then_some(Shape::View),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -56,11 +155,20 @@ pub mod cel;
 pub mod cel_compile;
 pub mod field;
 pub mod oneof;
-pub mod repeated;
+mod repeated;
 mod rule_site;
 mod scalar;
+mod trivial;
 mod value;
 mod wkt;
+
+/// What the emitters of one `validate()` body know about the messages of the run.
+pub(crate) struct MessageIndex<'a> {
+    /// CEL schemas, as the validators of one shape read them.
+    pub(crate) schemas: &'a cel::SchemaIndex,
+    /// The messages whose `validate()` can only return `Ok(())`. Callers do not call them.
+    pub(crate) trivial: &'a HashSet<&'a str>,
+}
 
 /// Generated message representation targeted by a validation body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +198,7 @@ fn canonical_map_ident(field_number: i32) -> proc_macro2::Ident {
     quote::format_ident!("__pv_map_{field_number}")
 }
 
-fn needs_canonical_map(field: &crate::scan::FieldValidator) -> bool {
+fn needs_canonical_map(field: &crate::scan::FieldValidator, trivial: &HashSet<&str>) -> bool {
     use crate::scan::{FieldKind, Ignore};
 
     if matches!(field.ignore, Ignore::Always) {
@@ -102,19 +210,20 @@ fn needs_canonical_map(field: &crate::scan::FieldValidator) -> bool {
     field.standard.map.is_some()
         || !field.cel.is_empty()
         || !field.standard.predefined.is_empty()
-        || matches!(
-            value.as_ref(),
-            FieldKind::Message { full_name } if !full_name.starts_with("google.protobuf.")
-        )
+        || value::validated_message(value).is_some_and(|message| !trivial.contains(message))
 }
 
-fn canonical_map_bindings(msg: &MessageValidators, shape: Shape) -> Vec<TokenStream> {
+fn canonical_map_bindings(
+    msg: &MessageValidators,
+    shape: Shape,
+    trivial: &HashSet<&str>,
+) -> Vec<TokenStream> {
     if shape == Shape::Owned {
         return Vec::new();
     }
     msg.field_rules
         .iter()
-        .filter(|field| needs_canonical_map(field))
+        .filter(|field| needs_canonical_map(field, trivial))
         .map(|field| {
             let accessor = field_ident(&field.rust_name);
             let binding = canonical_map_ident(field.field_number);
@@ -167,11 +276,21 @@ pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
 ///
 /// # Errors
 ///
-/// See [`render`].
+/// Returns an error if [`Options::owned`] and [`Options::views`] are both
+/// `false`. See also [`render`].
 pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Result<Vec<File>> {
     use std::collections::BTreeMap;
 
-    let schemas = cel::build_schema_index(messages);
+    opts.check()?;
+    let run = Run {
+        schemas: cel::build_schema_index(messages),
+        trivial: if opts.fast_path {
+            trivial::trivial_messages(messages)
+        } else {
+            HashSet::new()
+        },
+        shapes: opts.shapes(),
+    };
     let mut groups: BTreeMap<&str, Vec<&MessageValidators>> = BTreeMap::new();
     for m in messages {
         let key = if opts.file_per_package {
@@ -188,7 +307,7 @@ pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Re
     // file under the right `pub mod` nesting.
     let mut by_package: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (key, msgs) in groups {
-        let body = render_file(&msgs, &schemas)?;
+        let body = render_file(&msgs, &run)?;
         let stem = if opts.file_per_package {
             let filename = buffa_codegen::package_to_filename(key);
             filename
@@ -397,10 +516,20 @@ fn render_package_node(
     }
 }
 
-fn render_file(msgs: &[&MessageValidators], schemas: &cel::SchemaIndex) -> Result<TokenStream> {
+/// What holds for every message of one render.
+struct Run<'a> {
+    /// CEL schemas of every message, before the choice of shape.
+    schemas: cel::SchemaIndex,
+    /// The messages whose `validate()` can only return `Ok(())`.
+    trivial: HashSet<&'a str>,
+    /// The representations that get an `impl Validate`.
+    shapes: Vec<Shape>,
+}
+
+fn render_file(msgs: &[&MessageValidators], run: &Run<'_>) -> Result<TokenStream> {
     let impls: Vec<TokenStream> = msgs
         .iter()
-        .map(|m| render_message(m, schemas))
+        .map(|m| render_message(m, run))
         .collect::<Result<_>>()?;
     Ok(quote! {
         use super::*;
@@ -408,7 +537,8 @@ fn render_file(msgs: &[&MessageValidators], schemas: &cel::SchemaIndex) -> Resul
     })
 }
 
-/// Outer attribute set applied to every emitted `impl` / `static`. The code
+/// Outer attribute set applied to every emitted `impl` / `static`, except the
+/// `impl` of a message with nothing to check, which has no rule code. The code
 /// is machine-generated and gets included via `include!()`, which means
 /// inner attributes aren't allowed — instead every top-level item carries
 /// an outer allow. Suppresses: unused `mut` on `violations` vectors for
@@ -430,8 +560,7 @@ pub(crate) fn gen_allows() -> TokenStream {
     }
 }
 
-fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result<TokenStream> {
-    use std::collections::HashSet;
+fn render_message(msg: &MessageValidators, run: &Run<'_>) -> Result<TokenStream> {
     // Use only the message name relative to the package — the generated file
     // is included inside the package module, so `use super::*;` brings the
     // type into scope and just the local name is sufficient.
@@ -463,9 +592,14 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
     let view_path =
         syn::parse_str::<syn::Type>(&format!("__buffa::view::{rust_path_str}View<'_>"))?;
 
+    let targets = run.shapes.iter().map(|shape| match shape {
+        Shape::Owned => (*shape, &rust_path),
+        Shape::View => (*shape, &view_path),
+    });
+
     let allows = gen_allows();
     if let Some(reason) = &msg.compile_error {
-        let impls = [&rust_path, &view_path].map(|rust_path| {
+        let impls = targets.map(|(_, rust_path)| {
             quote! {
                 #allows
                 impl ::protovalidate_buffa::Validate for #rust_path {
@@ -486,6 +620,23 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
             #( #impls )*
         });
     }
+    if run.trivial.contains(msg.proto_name.as_str()) {
+        // No `#allows`: the body has no code that a lint can flag.
+        let impls = targets.map(|(_, rust_path)| {
+            quote! {
+                impl ::protovalidate_buffa::Validate for #rust_path {
+                    fn validate(
+                        &self,
+                    ) -> ::core::result::Result<(), ::protovalidate_buffa::ValidationError> {
+                        ::core::result::Result::Ok(())
+                    }
+                }
+            }
+        });
+        return Ok(quote! {
+            #( #impls )*
+        });
+    }
 
     // Fields listed in a `(buf.validate.message).oneof` get implicit
     // IGNORE_IF_ZERO_VALUE semantics: their rule checks only fire when the
@@ -495,17 +646,11 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
         .iter()
         .flat_map(|o| o.fields.iter().map(String::as_str))
         .collect();
-    let owned_schemas = cel::schemas_for(schemas, &msg.package, Shape::Owned);
-    let view_schemas = cel::schemas_for(schemas, &msg.package, Shape::View);
-    let render_field_blocks = |shape| {
+    let render_field_blocks = |shape, index: &MessageIndex<'_>| {
         msg.field_rules
             .iter()
             .map(|f| {
-                let schema = match shape {
-                    Shape::Owned => &owned_schemas,
-                    Shape::View => &view_schemas,
-                };
-                let inner = field::emit(f, schema, shape)?;
+                let inner = field::emit(f, index, shape)?;
                 if !inner.is_empty()
                     && implicit_ignore.contains(f.field_name.as_str())
                     && !matches!(f.ignore, crate::scan::Ignore::Always)
@@ -532,41 +677,6 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
             })
             .collect::<Result<Vec<TokenStream>>>()
     };
-    let owned_field_blocks = render_field_blocks(Shape::Owned)?;
-    let view_field_blocks = render_field_blocks(Shape::View)?;
-    let oneof_blocks: Vec<TokenStream> = msg
-        .oneof_rules
-        .iter()
-        .map(|v| oneof::emit_with_schemas(v, Shape::Owned, &owned_schemas))
-        .collect::<Result<_>>()?;
-    let view_oneof_blocks: Vec<TokenStream> = msg
-        .oneof_rules
-        .iter()
-        .map(|v| oneof::emit_with_schemas(v, Shape::View, &view_schemas))
-        .collect::<Result<_>>()?;
-
-    // `(buf.validate.message).oneof` — fields where at most one may be set.
-    let owned_message_oneof_blocks: Vec<TokenStream> = msg
-        .message_oneofs
-        .iter()
-        .map(|spec| emit_message_oneof(msg, spec, Shape::Owned))
-        .collect();
-    let view_message_oneof_blocks: Vec<TokenStream> = msg
-        .message_oneofs
-        .iter()
-        .map(|spec| emit_message_oneof(msg, spec, Shape::View))
-        .collect();
-
-    let (cel_statics, owned_cel_calls) = cel::emit_message_level(msg, &owned_schemas);
-    let (_, view_cel_calls) = cel::emit_message_level(msg, &view_schemas);
-    let owned_map_bindings = canonical_map_bindings(msg, Shape::Owned);
-    let view_map_bindings = canonical_map_bindings(msg, Shape::View);
-
-    // Wrap each static + impl in the same outer allow set.
-    let statics_with_allows: Vec<TokenStream> = cel_statics
-        .into_iter()
-        .map(|s| quote! { #allows #s })
-        .collect();
     let render_impl = |rust_path: &syn::Type,
                        map_bindings: &[TokenStream],
                        field_blocks: &[TokenStream],
@@ -613,24 +723,46 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
             }
         }
     };
-    let impls = [
-        render_impl(
-            &rust_path,
-            &owned_map_bindings,
-            &owned_field_blocks,
+    let mut statics = None;
+    let mut impls = Vec::new();
+    for (shape, rust_path) in targets {
+        let schemas = cel::schemas_for(&run.schemas, &msg.package, shape);
+        let index = MessageIndex {
+            schemas: &schemas,
+            trivial: &run.trivial,
+        };
+        let field_blocks = render_field_blocks(shape, &index)?;
+        let oneof_blocks: Vec<TokenStream> = msg
+            .oneof_rules
+            .iter()
+            .map(|v| oneof::emit_for_shape(v, shape, &index))
+            .collect::<Result<_>>()?;
+        // `(buf.validate.message).oneof` — fields where at most one may be set.
+        let message_oneof_blocks: Vec<TokenStream> = msg
+            .message_oneofs
+            .iter()
+            .map(|spec| emit_message_oneof(msg, spec, shape))
+            .collect();
+        let (shape_statics, cel_calls) = cel::emit_message_level(msg, &schemas);
+        // Statics do not depend on the shape. The first shape with an impl provides them.
+        statics.get_or_insert(shape_statics);
+        let map_bindings = canonical_map_bindings(msg, shape, &run.trivial);
+        impls.push(render_impl(
+            rust_path,
+            &map_bindings,
+            &field_blocks,
             &oneof_blocks,
-            &owned_message_oneof_blocks,
-            &owned_cel_calls,
-        ),
-        render_impl(
-            &view_path,
-            &view_map_bindings,
-            &view_field_blocks,
-            &view_oneof_blocks,
-            &view_message_oneof_blocks,
-            &view_cel_calls,
-        ),
-    ];
+            &message_oneof_blocks,
+            &cel_calls,
+        ));
+    }
+
+    // Wrap each static + impl in the same outer allow set.
+    let statics_with_allows: Vec<TokenStream> = statics
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| quote! { #allows #s })
+        .collect();
     Ok(quote! {
         #( #statics_with_allows )*
         #( #impls )*

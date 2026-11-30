@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package emit_options;
+
+import "buf/validate/validate.proto";
+
+// Nothing to check.
+message Plain {
+  string name = 1;
+}
+
+// Holds a message with nothing to check at each position. Nothing to check.
+message PlainHolder {
+  Plain direct = 1;
+  repeated Plain list = 2;
+  map<string, Plain> by_name = 3;
+  oneof choice {
+    Plain variant = 4;
+    string other = 6;
+  }
+}
+
+// Holds a message with nothing to check at each position, and has a rule.
+message Mixed {
+  Plain direct = 1;
+  repeated Plain list = 2;
+  map<string, Plain> by_name = 3;
+  oneof choice {
+    Plain variant = 4;
+    string other = 6;
+  }
+  string name = 5 [(buf.validate.field).string.min_len = 1];
+}
+
+message Ruled {
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// A rule one level down.
+message Middle {
+  Ruled direct = 1;
+  repeated Ruled list = 2;
+  map<string, Ruled> by_name = 3;
+  oneof choice {
+    Ruled variant = 4;
+    string other = 6;
+  }
+}
+
+// A rule two levels down.
+message Outer {
+  Middle direct = 1;
+  repeated Middle list = 2;
+  map<string, Middle> by_name = 3;
+  oneof choice {
+    Middle variant = 4;
+    string other = 6;
+  }
+}
+
+// Recursive, with nothing to check.
+message Tree {
+  Tree child = 1;
+  repeated Tree children = 2;
+}
+
+// Recursive, with a rule.
+message RuledTree {
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+  RuledTree child = 2;
+}
+
+// A string rule on an integer field cannot run.
+message Broken {
+  int32 count = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message BrokenHolder {
+  Broken broken = 1;
+}

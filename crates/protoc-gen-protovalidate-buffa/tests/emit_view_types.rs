@@ -22,6 +22,6 @@ fn nested_message_emits_owned_and_view_validators() {
 
     assert!(source.contains("Validate for outer::Nested"));
     assert!(source.contains("Validate for __buffa::view::outer::NestedView<'_>"));
-    assert_eq!(source.matches("let mut violations").count(), 2);
+    assert_eq!(source.matches("fn validate").count(), 2);
     assert!(!source.contains("to_owned_message"));
 }

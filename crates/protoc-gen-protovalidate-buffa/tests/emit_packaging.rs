@@ -147,6 +147,7 @@ fn flat_output_ignores_proto_module_even_when_it_is_invalid() {
         proto_module: "not a Rust path".into(),
         packaging: false,
         file_per_package: true,
+        ..Default::default()
     };
     assert_eq!(
         emit::render_with_options(&scan::gather(&request).unwrap(), &options).unwrap(),

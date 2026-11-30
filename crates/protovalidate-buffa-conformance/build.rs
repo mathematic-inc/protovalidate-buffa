@@ -24,6 +24,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed={}", proto_root.display());
     println!("cargo:rerun-if-env-changed=PROTOC");
+    println!("cargo:rerun-if-env-changed=PROTOVALIDATE_EMIT_OPTIONS");
 
     // Resolve protoc + its bundled well-known-type include dir.
     let protoc_path = std::env::var("PROTOC")
@@ -150,7 +151,11 @@ fn main() {
     };
     let validators =
         protoc_gen_protovalidate_buffa::scan::gather(&request).expect("protovalidate scan failed");
-    let emitted = protoc_gen_protovalidate_buffa::emit::render(&validators)
+    let options = protoc_gen_protovalidate_buffa::emit::Options::parse(
+        &std::env::var("PROTOVALIDATE_EMIT_OPTIONS").unwrap_or_default(),
+    )
+    .expect("PROTOVALIDATE_EMIT_OPTIONS is not a valid plugin parameter");
+    let emitted = protoc_gen_protovalidate_buffa::emit::render_with_options(&validators, &options)
         .expect("protovalidate emit failed");
 
     // Write each emitted file under a `pv_` prefix so it doesn't collide with
@@ -193,6 +198,89 @@ fn main() {
     // breaks the build.
     write_cel_emit_fixtures(&out_dir);
     write_field_name_fixtures(&out_dir, &proto_root, &protoc_path, &protoc_include);
+    write_emit_option_fixtures(&out_dir, &proto_root, &protoc_path, &protoc_include);
+}
+
+/// Compile one schema with each set of plugin options that changes which validators exist.
+fn write_emit_option_fixtures(
+    out_dir: &std::path::Path,
+    proto_root: &std::path::Path,
+    protoc: &str,
+    protoc_include: &std::path::Path,
+) {
+    let source = "emit_options/messages.proto";
+    let fds_path = out_dir.join("emit_options.fds");
+    let status = std::process::Command::new(protoc)
+        .arg(format!("--descriptor_set_out={}", fds_path.display()))
+        .arg("--include_imports")
+        .arg(format!("-I{}", proto_root.display()))
+        .arg(format!("-I{}", protoc_include.display()))
+        .arg(source)
+        .status()
+        .expect("run protoc for emit-option fixtures");
+    assert!(status.success(), "emit-option fixture protoc failed");
+    let fds = FileDescriptorSet::decode_from_slice(
+        &std::fs::read(&fds_path).expect("read emit-option descriptors"),
+    )
+    .expect("decode emit-option descriptors");
+    let request = CodeGeneratorRequest {
+        file_to_generate: vec![source.to_string()],
+        proto_file: fds.file,
+        ..Default::default()
+    };
+    let scanned =
+        protoc_gen_protovalidate_buffa::scan::gather(&request).expect("scan emit-option fixtures");
+    let defaults = protoc_gen_protovalidate_buffa::emit::Options::default();
+    let mut mounts = proc_macro2::TokenStream::new();
+    for (name, owned, views, fast_path) in [
+        ("defaults", true, true, true),
+        ("full", true, true, false),
+        ("owned_only", true, false, true),
+        ("views_only", false, true, true),
+    ] {
+        let directory = out_dir.join("emit_options").join(name);
+        let messages = directory.join("messages");
+        buffa_build::Config::new()
+            .descriptor_set(&fds_path)
+            .files(&[source])
+            .out_dir(&messages)
+            .include_file("mod.rs")
+            .compile()
+            .expect("generate buffa emit-option fixtures");
+        let options = protoc_gen_protovalidate_buffa::emit::Options {
+            proto_module: format!("crate::generated::{name}::proto"),
+            owned,
+            views,
+            fast_path,
+            ..defaults.clone()
+        };
+        let validators = directory.join("validators");
+        std::fs::create_dir_all(&validators).expect("create emit-option validators directory");
+        for file in protoc_gen_protovalidate_buffa::emit::render_with_options(&scanned, &options)
+            .expect("render emit-option validators")
+        {
+            std::fs::write(
+                validators.join(file.name.expect("generated name")),
+                file.content.expect("generated content"),
+            )
+            .expect("write emit-option validators");
+        }
+        let module = quote::format_ident!("{name}");
+        let messages = messages.join("mod.rs");
+        let messages = messages.to_str().expect("UTF-8 messages path");
+        let validators = validators.join("mod.rs");
+        let validators = validators.to_str().expect("UTF-8 validators path");
+        mounts.extend(quote::quote! {
+            pub(crate) mod #module {
+                #[path = #messages]
+                pub(crate) mod proto;
+                #[path = #validators]
+                mod validators;
+            }
+        });
+    }
+    std::fs::write(out_dir.join("emit_option_mounts.rs"), mounts.to_string())
+        .expect("write emit-option mounts");
 }
 
 /// Compile both generators from the same descriptors in each naming mode.

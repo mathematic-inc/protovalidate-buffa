@@ -7,7 +7,7 @@ use quote::quote;
 
 use crate::scan::{FieldKind, FieldValidator, Ignore};
 
-use super::{cel, rule_site::RuleSite, scalar, wkt};
+use super::{MessageIndex, cel, rule_site::RuleSite, scalar, wkt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Presence {
@@ -24,8 +24,9 @@ pub(super) fn emit(
     rules: Option<&FieldValidator>,
     site: &RuleSite,
     presence: Presence,
-    schemas: &cel::SchemaIndex,
+    index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
+    let schemas = index.schemas;
     if rules.is_some_and(|r| r.ignore == Ignore::Always) {
         return Ok(TokenStream::new());
     }
@@ -67,7 +68,8 @@ pub(super) fn emit(
             cel::this_binding_for_kind_with(inner, &access, Some(schemas)).as_ref(),
         ));
     }
-    if matches!(kind, FieldKind::Message { full_name } if !full_name.starts_with("google.protobuf."))
+    if let Some(message) = validated_message(kind)
+        && !index.trivial.contains(message)
     {
         checks.push(recurse(value, site));
     }
@@ -167,6 +169,17 @@ pub(super) fn emit_custom(
         }));
     }
     checks
+}
+
+/// The message that a validator checks through its own `validate()`, for a value of this kind.
+/// Well-known types have no generated validator.
+pub(super) fn validated_message(kind: &FieldKind) -> Option<&str> {
+    match kind {
+        FieldKind::Message { full_name } if !full_name.starts_with("google.protobuf.") => {
+            Some(full_name)
+        }
+        _ => None,
+    }
 }
 
 /// Prefix nested violations, but propagate schema and evaluation failures.

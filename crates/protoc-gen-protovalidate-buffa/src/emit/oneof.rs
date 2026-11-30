@@ -1,9 +1,12 @@
 //! Emit `impl Validate` blocks for oneof-level rules.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
+use super::MessageIndex;
 use crate::scan::{FieldKind, FieldValidator, OneofValidator};
 
 #[derive(Clone, Copy)]
@@ -28,26 +31,29 @@ pub fn emit(v: &OneofValidator) -> Result<TokenStream> {
     emit_for(
         v,
         Representation::Owned,
-        &crate::emit::cel::SchemaIndex::new(),
+        &MessageIndex {
+            schemas: &crate::emit::cel::SchemaIndex::new(),
+            trivial: &HashSet::new(),
+        },
     )
 }
 
-pub(super) fn emit_with_schemas(
+pub(super) fn emit_for_shape(
     v: &OneofValidator,
     shape: super::Shape,
-    schemas: &super::cel::SchemaIndex,
+    index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
     let representation = match shape {
         super::Shape::Owned => Representation::Owned,
         super::Shape::View => Representation::View,
     };
-    emit_for(v, representation, schemas)
+    emit_for(v, representation, index)
 }
 
 fn emit_for(
     v: &OneofValidator,
     representation: Representation,
-    schemas: &super::cel::SchemaIndex,
+    index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
     let has_required = v.required;
     let has_required_variants = v.fields.iter().any(|f| f.required);
@@ -97,7 +103,7 @@ fn emit_for(
     let some_arms: Vec<TokenStream> = v
         .fields
         .iter()
-        .map(|f| emit_variant_arm(f, &variant_of(f), schemas))
+        .map(|f| emit_variant_arm(f, &variant_of(f), index))
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .filter(|ts| !ts.is_empty())
@@ -241,7 +247,7 @@ fn emit_required_variant_blocks(
 fn emit_variant_arm(
     f: &FieldValidator,
     variant: &TokenStream,
-    schemas: &super::cel::SchemaIndex,
+    index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
     let value = super::value::element_value(&f.field_type, &format_ident!("v"));
     let ty = if f.is_group {
@@ -256,7 +262,7 @@ fn emit_variant_arm(
         Some(f),
         &site,
         super::value::Presence::Explicit,
-        schemas,
+        index,
     )?;
     if checks.is_empty() {
         return Ok(TokenStream::new());
