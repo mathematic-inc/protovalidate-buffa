@@ -30,17 +30,6 @@ Useful harness flags:
 | `--suite <pattern>` | Narrow to a single suite (e.g. `library/is_uri`, `standard_rules/map`). |
 | `--expected_failures <file>` | Accept known-failure cases listed in `<file>`; useful while iterating on a diff. |
 
-To run the suite on validators that the plugin emits with other options, set
-`PROTOVALIDATE_EMIT_OPTIONS` to the `opt:` list when you build:
-
-```bash
-PROTOVALIDATE_EMIT_OPTIONS=fast_path=false cargo build --release -p protovalidate-buffa-conformance
-```
-
-`owned=false` breaks the dispatch binary, which validates owned messages. And
-`views=false` breaks the tests that validate views. The `emit_options` test builds
-and runs both options on its own fixture.
-
 ## What `build.rs` does
 
 1. Resolves `protoc` and its bundled well-known-types include directory.
@@ -50,9 +39,8 @@ and runs both options on its own fixture.
 3. Runs `protoc` once to produce a serialized `FileDescriptorSet`, feeding the
    harness protos plus `buf.validate.*` extension definitions alongside our cases.
 4. Hands that `CodeGeneratorRequest` to
-   `protoc_gen_protovalidate_buffa::{scan, emit}` in-process, with the options of
-   `PROTOVALIDATE_EMIT_OPTIONS`, and writes each emitted `impl Validate` file into
-   `$OUT_DIR`.
+   `protoc_gen_protovalidate_buffa::{scan, emit}` in-process and writes each
+   emitted `impl Validate` file into `$OUT_DIR`.
 5. Runs `buffa-build` over the same descriptor set to produce message types for
    the harness and cases.
 6. Stitches the two outputs together in `_include.rs` so generated validators sit

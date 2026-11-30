@@ -55,13 +55,6 @@ pub struct Options {
     /// `#[connect_impl]` needs it for each request message and each message that
     /// a request holds. [`Self::owned`] and [`Self::views`] cannot both be `false`.
     pub views: bool,
-    /// Give a message with nothing to check an empty `validate()` (default: `true`).
-    /// A message has nothing to check when it has no rules and holds only
-    /// messages with nothing to check. A validator that holds such a message does
-    /// not call it. A held message that is not in the messages given to
-    /// [`render_with_options`] keeps its call. When `false`, every message gets the
-    /// same full `validate()`.
-    pub fast_path: bool,
 }
 
 impl Default for Options {
@@ -72,7 +65,6 @@ impl Default for Options {
             file_per_package: false,
             owned: true,
             views: true,
-            fast_path: true,
         }
     }
 }
@@ -89,7 +81,7 @@ impl Options {
     ///
     /// let options = Options::parse("packaging=false,owned=false")?;
     /// assert!(!options.packaging && !options.owned);
-    /// assert!(options.views && options.fast_path);
+    /// assert!(options.views);
     /// assert!(Options::parse("owned=false,views=false").is_err());
     /// # Ok::<(), anyhow::Error>(())
     /// ```
@@ -110,13 +102,12 @@ impl Options {
                 "proto_module" if part.contains('=') => {
                     opts.proto_module = value.trim().to_string();
                 }
-                key @ ("packaging" | "file_per_package" | "owned" | "views" | "fast_path") => {
+                key @ ("packaging" | "file_per_package" | "owned" | "views") => {
                     let flag = match key {
                         "packaging" => &mut opts.packaging,
                         "file_per_package" => &mut opts.file_per_package,
                         "owned" => &mut opts.owned,
-                        "views" => &mut opts.views,
-                        _ => &mut opts.fast_path,
+                        _ => &mut opts.views,
                     };
                     *flag = match value.trim() {
                         "true" => true,
@@ -274,6 +265,10 @@ pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
 /// and ignores `proto_module`. Set `packaging=false,file_per_package=true` for one
 /// `<package>.validate.rs` per package beside the corresponding Buffa types.
 ///
+/// A message with no rules that holds only such messages gets a `validate()` that
+/// returns `Ok(())`, and no validator calls it. A held message that is not in
+/// `messages` keeps its call.
+///
 /// # Errors
 ///
 /// Returns an error if [`Options::owned`] and [`Options::views`] are both
@@ -284,11 +279,7 @@ pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Re
     opts.check()?;
     let run = Run {
         schemas: cel::build_schema_index(messages),
-        trivial: if opts.fast_path {
-            trivial::trivial_messages(messages)
-        } else {
-            HashSet::new()
-        },
+        trivial: trivial::trivial_messages(messages),
         shapes: opts.shapes(),
     };
     let mut groups: BTreeMap<&str, Vec<&MessageValidators>> = BTreeMap::new();

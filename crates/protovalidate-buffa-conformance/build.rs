@@ -24,7 +24,6 @@ fn main() {
 
     println!("cargo:rerun-if-changed={}", proto_root.display());
     println!("cargo:rerun-if-env-changed=PROTOC");
-    println!("cargo:rerun-if-env-changed=PROTOVALIDATE_EMIT_OPTIONS");
 
     // Resolve protoc + its bundled well-known-type include dir.
     let protoc_path = std::env::var("PROTOC")
@@ -151,11 +150,7 @@ fn main() {
     };
     let validators =
         protoc_gen_protovalidate_buffa::scan::gather(&request).expect("protovalidate scan failed");
-    let options = protoc_gen_protovalidate_buffa::emit::Options::parse(
-        &std::env::var("PROTOVALIDATE_EMIT_OPTIONS").unwrap_or_default(),
-    )
-    .expect("PROTOVALIDATE_EMIT_OPTIONS is not a valid plugin parameter");
-    let emitted = protoc_gen_protovalidate_buffa::emit::render_with_options(&validators, &options)
+    let emitted = protoc_gen_protovalidate_buffa::emit::render(&validators)
         .expect("protovalidate emit failed");
 
     // Write each emitted file under a `pv_` prefix so it doesn't collide with
@@ -232,11 +227,10 @@ fn write_emit_option_fixtures(
         protoc_gen_protovalidate_buffa::scan::gather(&request).expect("scan emit-option fixtures");
     let defaults = protoc_gen_protovalidate_buffa::emit::Options::default();
     let mut mounts = proc_macro2::TokenStream::new();
-    for (name, owned, views, fast_path) in [
-        ("defaults", true, true, true),
-        ("full", true, true, false),
-        ("owned_only", true, false, true),
-        ("views_only", false, true, true),
+    for (name, owned, views) in [
+        ("defaults", true, true),
+        ("owned_only", true, false),
+        ("views_only", false, true),
     ] {
         let directory = out_dir.join("emit_options").join(name);
         let messages = directory.join("messages");
@@ -251,7 +245,6 @@ fn write_emit_option_fixtures(
             proto_module: format!("crate::generated::{name}::proto"),
             owned,
             views,
-            fast_path,
             ..defaults.clone()
         };
         let validators = directory.join("validators");

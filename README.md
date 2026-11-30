@@ -250,12 +250,17 @@ exercise validation on owned messages and borrowed views.
 
 ### Emit fewer validators
 
-Three options decide which `impl Validate` blocks the plugin emits. Each takes
+A message with no rules, and no held message with rules, gets a `validate()` that
+returns `Ok(())`. A validator that holds such a message does not call it. The
+plugin knows only the messages that it receives. A held message that the plugin
+does not receive keeps its call, so it needs its own `Validate` implementation.
+Give the plugin every message that a validated message holds.
+
+Two options decide which `impl Validate` blocks the plugin emits. Each takes
 `true` or `false`, and the bare name means `true`.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `fast_path` | `true` | A message with no rules, and no held message with rules, gets a `validate()` that returns `Ok(())`. A validator that holds it does not call it. |
 | `owned` | `true` | `false` skips the `impl Validate` of each owned message. |
 | `views` | `true` | `false` skips the `impl Validate` of each view type. |
 
@@ -264,10 +269,6 @@ implementations and never calls the owned ones, so a server that validates
 through it can set `owned=false`. Code that calls `validate()` on an owned
 message needs `owned=true`. `owned=false` with `views=false` fails generation,
 because no validator would remain.
-
-The fast path knows only the messages that the plugin receives. A held message
-that the plugin does not receive keeps its call, so it needs its own `Validate`
-implementation. Give the plugin every message that a validated message holds.
 
 ```yaml
 - local: protoc-gen-protovalidate-buffa

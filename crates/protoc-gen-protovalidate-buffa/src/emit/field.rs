@@ -3,7 +3,6 @@
 
 use super::MessageIndex;
 use super::rule_site::{RuleSite, field_path_scalar, kind_to_field_type};
-use super::value::validated_message;
 use anyhow::Result;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -120,10 +119,7 @@ pub(crate) fn emit(
                 super::value::Presence::Explicit,
                 index,
             )?;
-            // A held message with nothing to check has no check. A well-known type with no
-            // rules keeps its empty block, so that `fast_path=false` stays unchanged.
-            let skipped = checks.is_empty() && validated_message(&field.field_type).is_some();
-            if !skipped {
+            if !checks.is_empty() {
                 blocks.push(quote! { if let Some(inner) = self.#accessor.as_option() { #checks } });
             }
         }

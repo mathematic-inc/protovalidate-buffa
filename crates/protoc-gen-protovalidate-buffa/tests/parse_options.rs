@@ -1,45 +1,29 @@
-//! Discussion #137: the `owned`, `views` and `fast_path` plugin options.
+//! Discussion #137: the `owned` and `views` plugin options.
 
 use protoc_gen_protovalidate_buffa::emit::Options;
 use rstest::rstest;
 
 #[rstest]
-#[case::owned_false("owned=false", false, true, true)]
-#[case::owned_true("owned=true", true, true, true)]
-#[case::owned_bare("owned", true, true, true)]
-#[case::views_false("views=false", true, false, true)]
-#[case::views_true("views=true", true, true, true)]
-#[case::views_bare("views", true, true, true)]
-#[case::fast_path_false("fast_path=false", true, true, false)]
-#[case::fast_path_true("fast_path=true", true, true, true)]
-#[case::fast_path_bare("fast_path", true, true, true)]
-#[case::empty("", true, true, true)]
-#[case::spaces_and_unknown_keys(
-    " owned = false , unknown=1 , fast_path=false, ",
-    false,
-    true,
-    false
-)]
-#[case::the_last_value_wins("owned=false,owned=true", true, true, true)]
-#[case::a_later_value_can_clear_a_conflict("owned=false,views=false,views=true", false, true, true)]
-fn a_flag_sets_its_option(
-    #[case] parameter: &str,
-    #[case] owned: bool,
-    #[case] views: bool,
-    #[case] fast_path: bool,
-) {
+#[case::owned_false("owned=false", false, true)]
+#[case::owned_true("owned=true", true, true)]
+#[case::owned_bare("owned", true, true)]
+#[case::views_false("views=false", true, false)]
+#[case::views_true("views=true", true, true)]
+#[case::views_bare("views", true, true)]
+#[case::empty("", true, true)]
+#[case::spaces_and_unknown_keys(" owned = false , unknown=1 , ", false, true)]
+#[case::the_last_value_wins("owned=false,owned=true", true, true)]
+#[case::a_later_value_can_clear_a_conflict("owned=false,views=false,views=true", false, true)]
+fn a_flag_sets_its_option(#[case] parameter: &str, #[case] owned: bool, #[case] views: bool) {
     let options = Options::parse(parameter).expect("valid parameter");
-    assert_eq!(
-        (options.owned, options.views, options.fast_path),
-        (owned, views, fast_path)
-    );
+    assert_eq!((options.owned, options.views), (owned, views));
 }
 
 #[rstest]
 #[case::owned_empty("owned=", "owned must be true or false, got \"\"")]
 #[case::owned_word("owned=no", "owned must be true or false, got \"no\"")]
 #[case::views_digit("views=0", "views must be true or false, got \"0\"")]
-#[case::fast_path_case("fast_path=TRUE", "fast_path must be true or false, got \"TRUE\"")]
+#[case::views_case("views=FALSE", "views must be true or false, got \"FALSE\"")]
 fn a_value_other_than_true_or_false_is_an_error(#[case] parameter: &str, #[case] message: &str) {
     let error = Options::parse(parameter).expect_err("invalid value");
     assert_eq!(error.to_string(), message);

@@ -1,7 +1,9 @@
 //! Discussion #137: compile the validators that each set of emit options produces, and
 //! check that no option changes a result. The fixtures hold messages with nothing to check,
 //! with a rule one and two levels down, and with a cycle, at every position where a message
-//! holds another: a field, a repeated field, a map value and a oneof variant.
+//! holds another: a field, a repeated field, a map value and a oneof variant. The default
+//! validators skip each call to a message with nothing to check, so these results show that
+//! the skip does not hide a rule.
 
 use buffa::{Message as _, MessageView as _};
 use protovalidate_buffa::{Validate as _, ValidationError};
@@ -223,8 +225,6 @@ macro_rules! behaviour_tests {
 
 behaviour_tests!(defaults_owned, defaults, owned);
 behaviour_tests!(defaults_views, defaults, view);
-behaviour_tests!(full_owned, full, owned);
-behaviour_tests!(full_views, full, view);
 behaviour_tests!(owned_only, owned_only, owned);
 behaviour_tests!(views_only, views_only, view);
 

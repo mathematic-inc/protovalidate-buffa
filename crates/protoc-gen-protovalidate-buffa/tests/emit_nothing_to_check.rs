@@ -52,13 +52,6 @@ fn plain() -> MessageValidators {
     )
 }
 
-fn without_fast_path() -> Options {
-    Options {
-        fast_path: false,
-        ..Options::default()
-    }
-}
-
 #[rstest]
 fn a_message_with_no_rules_gets_an_empty_validate(
     plain: MessageValidators,
@@ -81,18 +74,13 @@ fn a_validator_does_not_call_a_message_with_nothing_to_check(
     position: Position,
     #[values(Representation::Owned, Representation::View)] representation: Representation,
 ) {
-    let parent = || holder_with_rule("Parent", position, "Plain");
+    let parent = holder_with_rule("Parent", position, "Plain");
 
-    let source = render(&[parent(), plain], &Options::default());
+    let source = render(&[parent, plain], &Options::default());
     let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
     assert!(is_full_validate(block), "{block}");
     assert_eq!(calls_in(block), 0, "{block}");
     assert!(!block.to_lowercase().contains("held"), "{block}");
-
-    let plain = message("Plain", Vec::new());
-    let source = render(&[parent(), plain], &without_fast_path());
-    let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
-    assert_eq!(calls_in(block), 1, "{block}");
 }
 
 #[rstest]
@@ -100,23 +88,15 @@ fn a_required_field_keeps_its_check_and_loses_the_call(
     plain: MessageValidators,
     #[values(Representation::Owned, Representation::View)] representation: Representation,
 ) {
-    let parent = || {
-        let mut parent = holder_without_rule("Parent", Position::Direct, "Plain");
-        parent.field_rules[0].required = true;
-        parent
-    };
+    let mut parent = holder_without_rule("Parent", Position::Direct, "Plain");
+    parent.field_rules[0].required = true;
 
-    let source = render(&[parent(), plain], &Options::default());
+    let source = render(&[parent, plain], &Options::default());
     let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
     assert!(block.contains("\"required\""), "{block}");
     assert_eq!(calls_in(block), 0, "{block}");
     // Only the `required` check reads the presence of the field.
     assert_eq!(block.matches("is_set()").count(), 1, "{block}");
-
-    let plain = message("Plain", Vec::new());
-    let source = render(&[parent(), plain], &without_fast_path());
-    let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
-    assert_eq!(calls_in(block), 1, "{block}");
 }
 
 #[rstest]
@@ -254,17 +234,6 @@ fn a_message_in_another_file_and_package_has_nothing_to_check(
     let block = validate_impl(&source, "Parent", representation).expect("impl is emitted");
     assert!(is_full_validate(block), "{block}");
     assert_eq!(calls_in(block), 0, "{block}");
-}
-
-#[rstest]
-fn fast_path_off_emits_the_full_scaffolding_for_a_message_with_nothing_to_check(
-    plain: MessageValidators,
-    #[values(Representation::Owned, Representation::View)] representation: Representation,
-) {
-    let source = render(&[plain], &without_fast_path());
-    let block = validate_impl(&source, "Plain", representation).expect("impl is emitted");
-    assert!(is_full_validate(block), "{block}");
-    assert!(block.contains("__cel_runtime_error__"), "{block}");
 }
 
 fn string_field_with(configure: impl FnOnce(&mut FieldValidator)) -> MessageValidators {
