@@ -11,6 +11,7 @@ use buffa_codegen::generated::{
     descriptor::{DescriptorProto, FileDescriptorProto},
 };
 use protoc_gen_protovalidate_buffa::{emit, scan};
+use rstest::rstest;
 
 fn request() -> CodeGeneratorRequest {
     // Neither the directory nor the filename implies the declared package.
@@ -152,6 +153,24 @@ fn flat_output_ignores_proto_module_even_when_it_is_invalid() {
     assert_eq!(
         emit::render_with_options(&scan::gather(&request).unwrap(), &options).unwrap(),
         expected
+    );
+}
+
+#[rstest]
+#[case::not_a_path("not a Rust path")]
+#[case::not_a_token("crate::\"proto")]
+fn invalid_proto_module_returns_error_when_packaging(#[case] proto_module: &str) {
+    let scanned = scan::gather(&request()).unwrap();
+    let options = emit::Options {
+        proto_module: proto_module.into(),
+        ..Default::default()
+    };
+    let error = emit::render_with_options(&scanned, &options).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with(&format!("invalid proto_module path {proto_module:?}")),
+        "{error}"
     );
 }
 

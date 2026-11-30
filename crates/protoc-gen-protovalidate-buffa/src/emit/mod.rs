@@ -35,6 +35,7 @@ pub struct Options {
     /// Rust module path under which the protobuf message types live —
     /// the `mod.rs` packaging file emits `pub(crate) use <proto_module>::<pkg>::*;`
     /// inside each leaf package so local and cross-package type names resolve.
+    /// A keyword segment needs no `r#`: `crate::type::proto` works.
     /// Ignored when [`Self::packaging`] is `false`.
     pub proto_module: String,
     /// Emit the `mod.rs` and `<package>.mod.rs` module files (default: `true`).
@@ -207,7 +208,7 @@ fn canonical_map_bindings(
         .iter()
         .filter(|field| needs_canonical_map(field, index))
         .map(|field| {
-            let accessor = field_ident(&field.rust_name);
+            let accessor = escaped_ident(&field.rust_name);
             let binding = canonical_map_ident(field.field_number);
             quote! {
                 let #binding =
@@ -217,15 +218,10 @@ fn canonical_map_bindings(
         .collect()
 }
 
-/// Build the Rust identifier that accesses a proto field (or oneof) on a
-/// buffa-generated struct.
-///
-/// Delegates to the same function buffa uses to name its struct fields
-/// (`buffa_codegen::idents::make_field_ident`), so accessors emitted here line
-/// up with the generated message types on keyword names (e.g. `type` →
-/// `r#type`, `self` → `self_`). Re-deriving idents with
-/// `format_ident!`/`Ident::new`/`parse_str` instead would panic or mismatch.
-pub(crate) fn field_ident(name: &str) -> proc_macro2::Ident {
+/// Escape a proto name as buffa escapes the names of fields, oneof variants and
+/// modules: `type` → `r#type`, `self` → `self_`.
+/// `format_ident!` does not escape.
+pub(crate) fn escaped_ident(name: &str) -> proc_macro2::Ident {
     buffa_codegen::idents::make_field_ident(name)
 }
 
@@ -235,9 +231,8 @@ pub(crate) fn field_ident(name: &str) -> proc_macro2::Ident {
 ///
 /// # Errors
 ///
-/// Returns an error if any message's Rust path cannot be parsed, if a field
-/// emitter fails (e.g. unsupported enum nesting), or if `prettyplease`
-/// cannot format the generated `TokenStream`.
+/// Returns an error if a map key type is unsupported, if an enum name does not
+/// start uppercase, or if the generated code does not parse.
 pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
     render_with_options(messages, &Options::default())
 }
@@ -263,7 +258,8 @@ pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
 /// # Errors
 ///
 /// Returns an error if [`Options::owned`] and [`Options::views`] are both
-/// `false`. See also [`render`].
+/// `false`, or if [`Options::packaging`] is `true` and [`Options::proto_module`]
+/// is not a Rust path. See also [`render`].
 pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Result<Vec<File>> {
     use std::collections::BTreeMap;
 
@@ -427,8 +423,7 @@ fn render_mod_rs(
         cur.package = Some(package.clone());
     }
 
-    let proto_module: syn::Path = syn::parse_str(&opts.proto_module)
-        .map_err(|e| anyhow::anyhow!("invalid proto_module path {:?}: {e}", opts.proto_module))?;
+    let proto_module = parse_proto_module(&opts.proto_module)?;
     let body_inner = render_package_node(&root, &[], &proto_module);
     let body = quote! {
         #![allow(
@@ -454,16 +449,35 @@ fn render_mod_rs(
     )
 }
 
+/// Escape [`Options::proto_module`] as `buffa_codegen::idents::rust_path_to_tokens`
+/// does, but return an error where that function panics.
+fn parse_proto_module(proto_module: &str) -> Result<syn::Path> {
+    use proc_macro2::TokenTree;
+    use syn::ext::IdentExt as _;
+
+    let invalid = |reason: &dyn std::fmt::Display| {
+        anyhow::anyhow!("invalid proto_module path {proto_module:?}: {reason}")
+    };
+    let tokens: TokenStream = proto_module.parse().map_err(|e| invalid(&e))?;
+    let escaped: TokenStream = tokens
+        .into_iter()
+        .flat_map(|token| match token {
+            TokenTree::Ident(ident) => {
+                buffa_codegen::idents::rust_path_to_tokens(&ident.unraw().to_string())
+            }
+            token => token.into(),
+        })
+        .collect();
+    syn::parse2(escaped).map_err(|e| invalid(&e))
+}
+
 fn render_package_node(
     node: &PackageNode,
     path_so_far: &[&str],
     proto_module: &syn::Path,
 ) -> TokenStream {
     let leaf = node.package.as_ref().map_or_else(TokenStream::new, |pkg| {
-        let segs: Vec<syn::Ident> = path_so_far
-            .iter()
-            .map(|s| quote::format_ident!("{}", s))
-            .collect();
+        let segs: Vec<syn::Ident> = path_so_far.iter().copied().map(escaped_ident).collect();
         let pkg_mod = buffa_codegen::package_to_mod_filename(pkg);
         let pkg_lit = proc_macro2::Literal::string(&pkg_mod);
         let import = if segs.is_empty() {
@@ -480,7 +494,7 @@ fn render_package_node(
         .children
         .iter()
         .map(|(seg, child)| {
-            let ident = quote::format_ident!("{}", seg);
+            let ident = escaped_ident(seg);
             let mut next = path_so_far.to_vec();
             next.push(seg);
             let inner = render_package_node(child, &next, proto_module);
@@ -542,7 +556,7 @@ pub(crate) fn gen_allows() -> TokenStream {
 
 fn validate_impl(
     attributes: &TokenStream,
-    rust_path: &syn::Type,
+    rust_path: &TokenStream,
     body: &TokenStream,
 ) -> TokenStream {
     quote! {
@@ -565,32 +579,20 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
     // For `proto_name = "test.v1.ScalarsMessage"` with `package = "test.v1"`,
     // the local suffix is `ScalarsMessage`. For nested messages like
     // `"test.v1.Outer.Inner"` the local suffix is `Outer.Inner`; buffa
-    // renders parent segments in snake_case, giving `outer::Inner` — see
-    // the PascalCase → snake_case transform below.
+    // renders parent segments in snake_case, giving `outer::Inner`.
     let local_name = strip_package_prefix(&msg.proto_name, &msg.package);
-    // For nested messages `Outer.Inner.Leaf`, buffa emits
-    // `outer::inner::Leaf` — parent PascalCase segments lowered to snake_case.
-    let segs: Vec<&str> = local_name.split('.').collect();
-    let rust_segs: Vec<String> = segs
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let is_last = i + 1 == segs.len();
-            let starts_upper = s.chars().next().is_some_and(char::is_uppercase);
-            if !is_last && starts_upper {
-                snake_from_pascal(s)
-            } else {
-                (*s).to_string()
-            }
-        })
-        .collect();
-    let rust_path_str = rust_segs.join("::");
-    let rust_path = syn::parse_str::<syn::Type>(&rust_path_str)?;
-    let view_path =
-        syn::parse_str::<syn::Type>(&format!("__buffa::view::{rust_path_str}View<'_>"))?;
+    let (modules, name) = match local_name.rsplit_once('.') {
+        Some((parents, name)) => (oneof::module_path(parents.split('.')), name),
+        None => (Vec::new(), local_name),
+    };
+    // buffa does not escape a type name.
+    let view_name = quote::format_ident!("{}View", name);
+    let name = quote::format_ident!("{}", name);
+    let owned_path = quote! { #( #modules :: )* #name };
+    let view_path = quote! { __buffa::view:: #( #modules :: )* #view_name <'_> };
 
     let targets = inputs.shapes.iter().map(|shape| match shape {
-        Shape::Owned => (*shape, &rust_path),
+        Shape::Owned => (*shape, &owned_path),
         Shape::View => (*shape, &view_path),
     });
 
@@ -635,7 +637,7 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
                     && implicit_ignore.contains(f.field_name.as_str())
                     && !matches!(f.ignore, crate::scan::Ignore::Always)
                 {
-                    let accessor = field_ident(&f.rust_name);
+                    let accessor = escaped_ident(&f.rust_name);
                     let guard = match &f.field_type {
                         crate::scan::FieldKind::Message { .. }
                         | crate::scan::FieldKind::Wrapper(_) => {
@@ -731,7 +733,7 @@ fn emit_message_oneof(
         .iter()
         .filter_map(|name| {
             let fv = msg.field_rules.iter().find(|f| &f.field_name == name)?;
-            let ident = field_ident(&fv.rust_name);
+            let ident = escaped_ident(&fv.rust_name);
             // Explicit-presence fields count when present, even with a default
             // value. Fields without presence count when non-default.
             let expr = if let Some(oneof_name) = &fv.oneof_name {
@@ -739,7 +741,7 @@ fn emit_message_oneof(
                     .oneof_rules
                     .iter()
                     .find(|oneof| &oneof.name == oneof_name)?;
-                let accessor = field_ident(&oneof.rust_name);
+                let accessor = escaped_ident(&oneof.rust_name);
                 let variant = oneof::variant_path(
                     None,
                     &oneof.parent_msg_name,
@@ -799,22 +801,6 @@ fn emit_message_oneof(
             }
         }
     }
-}
-
-fn snake_from_pascal(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::with_capacity(s.len() + 2);
-    for (i, &c) in chars.iter().enumerate() {
-        if c.is_uppercase() && i > 0 {
-            let prev = chars[i - 1];
-            let next_is_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-            if prev.is_lowercase() || (prev.is_uppercase() && next_is_lower) {
-                out.push('_');
-            }
-        }
-        out.push(c.to_ascii_lowercase());
-    }
-    out
 }
 
 /// Strip the package prefix from a fully-qualified proto name.

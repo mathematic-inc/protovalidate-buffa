@@ -18,7 +18,7 @@ use crate::scan::{FieldKind, FieldValidator, Ignore};
 /// # Errors
 ///
 /// Returns an error if an enum type reference cannot be resolved to a local
-/// Rust path (e.g. nested types not yet supported), or if a repeated/map
+/// Rust path (an enum name that does not start uppercase), or if a repeated/map
 /// sub-field emitter fails.
 #[expect(
     clippy::too_many_lines,
@@ -39,7 +39,7 @@ pub(super) fn emit(
         return Ok(quote! {});
     }
 
-    let accessor = crate::emit::field_ident(&field.rust_name);
+    let accessor = crate::emit::escaped_ident(&field.rust_name);
     let name_lit = &field.field_name;
     let mut blocks: Vec<TokenStream> = Vec::new();
 

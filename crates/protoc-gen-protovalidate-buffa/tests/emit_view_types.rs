@@ -3,17 +3,27 @@
 mod support;
 
 use protoc_gen_protovalidate_buffa::emit::Options;
+use rstest::rstest;
 use support::{message, render, ruled_string};
 
-#[test]
-fn nested_message_emits_owned_and_view_validators() {
+/// buffa names the module of each parent message in snake case.
+#[rstest]
+#[case::upper_camel_parent("Outer.Nested", "outer::Nested")]
+#[case::lower_camel_parent("outerMsg.Nested", "outer_msg::Nested")]
+fn nested_message_emits_owned_and_view_validators(#[case] name: &str, #[case] path: &str) {
     let source = render(
-        &[message("Outer.Nested", vec![ruled_string("name", 1)])],
+        &[message(name, vec![ruled_string("name", 1)])],
         &Options::default(),
     );
 
-    assert!(source.contains("Validate for outer::Nested"));
-    assert!(source.contains("Validate for __buffa::view::outer::NestedView<'_>"));
+    assert!(
+        source.contains(&format!("Validate for {path} {{")),
+        "{source}"
+    );
+    assert!(
+        source.contains(&format!("Validate for __buffa::view::{path}View<'_> {{")),
+        "{source}"
+    );
     assert_eq!(source.matches("let mut violations").count(), 2);
     assert!(!source.contains("to_owned_message"));
 }

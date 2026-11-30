@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package module_tree.keyword.type.v1;
+
+import "buf/validate/validate.proto";
+
+// `type` and `match` are Rust keywords, so buffa declares the modules `r#type` and `r#match`.
+message Match {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_EXACT = 1;
+  }
+
+  message Inner {
+    Kind kind = 1 [(buf.validate.field).enum.defined_only = true];
+  }
+}

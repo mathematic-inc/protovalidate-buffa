@@ -4,6 +4,10 @@
 //! another package: a private leaf import hid the type from sibling packages.
 //! Mount both generated roots directly, with no handwritten package wrappers,
 //! and exercise the same fixtures under default and custom proto_module paths.
+//!
+//! A second regression covers module names that are Rust keywords: the package
+//! segment `type` and the parent message `Match` are the modules `r#type` and
+//! `r#match`.
 
 #![allow(
     clippy::all,
@@ -66,3 +70,25 @@ module_tree_tests!(custom_runtime, crate::custom::messages, runtime);
 module_tree_tests!(custom_desktop, crate::custom::messages, desktop);
 module_tree_tests!(grouped_runtime, crate::grouped::proto, runtime);
 module_tree_tests!(grouped_desktop, crate::grouped::proto, desktop);
+
+mod default_keyword {
+    use buffa::{Message as _, MessageView as _};
+    use protovalidate_buffa::Validate;
+    use rstest::rstest;
+
+    use crate::proto::module_tree::keyword::r#type::v1::{
+        __buffa::view::r#match::InnerView, r#match::Inner,
+    };
+
+    /// The enum is in the same keyword package, under the keyword parent.
+    #[rstest]
+    #[case::unset(vec![], true)]
+    #[case::defined(vec![0x08, 1], true)]
+    #[case::undefined(vec![0x08, 99], false)]
+    fn keyword_modules_validate_owned_and_views(#[case] bytes: Vec<u8>, #[case] valid: bool) {
+        let owned = Inner::decode_from_slice(&bytes).expect("decode inner");
+        let view = InnerView::decode_view(&bytes).expect("decode inner view");
+        assert_eq!(owned.validate().is_ok(), valid);
+        assert_eq!(view.validate().is_ok(), valid);
+    }
+}
