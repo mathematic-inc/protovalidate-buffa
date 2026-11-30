@@ -1,16 +1,13 @@
 //! Emit `impl Validate` blocks for oneof-level rules.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
+use super::{MessageIndex, Shape};
 use crate::scan::{FieldKind, FieldValidator, OneofValidator};
-
-#[derive(Clone, Copy)]
-enum Representation {
-    Owned,
-    View,
-}
 
 /// Emit the validation snippet for a single oneof.
 ///
@@ -27,27 +24,18 @@ enum Representation {
 pub fn emit(v: &OneofValidator) -> Result<TokenStream> {
     emit_for(
         v,
-        Representation::Owned,
-        &crate::emit::cel::SchemaIndex::new(),
+        Shape::Owned,
+        &MessageIndex {
+            schemas: &crate::emit::cel::SchemaIndex::new(),
+            nothing_to_check: &HashSet::new(),
+        },
     )
 }
 
-pub(super) fn emit_with_schemas(
+pub(super) fn emit_for(
     v: &OneofValidator,
-    shape: super::Shape,
-    schemas: &super::cel::SchemaIndex,
-) -> Result<TokenStream> {
-    let representation = match shape {
-        super::Shape::Owned => Representation::Owned,
-        super::Shape::View => Representation::View,
-    };
-    emit_for(v, representation, schemas)
-}
-
-fn emit_for(
-    v: &OneofValidator,
-    representation: Representation,
-    schemas: &super::cel::SchemaIndex,
+    shape: Shape,
+    index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
     let has_required = v.required;
     let has_required_variants = v.fields.iter().any(|f| f.required);
@@ -55,7 +43,7 @@ fn emit_for(
     let accessor = crate::emit::field_ident(&v.rust_name);
     let name_lit = &v.name;
     let enumeration = to_pascal_case(&v.name);
-    let view = matches!(representation, Representation::View);
+    let view = shape == Shape::View;
     let variant_of = |f: &FieldValidator| {
         variant_path(
             None,
@@ -97,7 +85,7 @@ fn emit_for(
     let some_arms: Vec<TokenStream> = v
         .fields
         .iter()
-        .map(|f| emit_variant_arm(f, &variant_of(f), schemas))
+        .map(|f| emit_variant_arm(f, &variant_of(f), index))
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .filter(|ts| !ts.is_empty())
@@ -241,7 +229,7 @@ fn emit_required_variant_blocks(
 fn emit_variant_arm(
     f: &FieldValidator,
     variant: &TokenStream,
-    schemas: &super::cel::SchemaIndex,
+    index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
     let value = super::value::element_value(&f.field_type, &format_ident!("v"));
     let ty = if f.is_group {
@@ -256,7 +244,7 @@ fn emit_variant_arm(
         Some(f),
         &site,
         super::value::Presence::Explicit,
-        schemas,
+        index,
     )?;
     if checks.is_empty() {
         return Ok(TokenStream::new());

@@ -7,59 +7,21 @@
 //! representations compile without cloning. See
 //! `emit_string_value` in `src/emit/scalar.rs` for why this matters.
 
-use protoc_gen_protovalidate_buffa::emit::render;
-use protoc_gen_protovalidate_buffa::scan::{
-    FieldKind, FieldValidator, Ignore, MessageValidators, OneofValidator, StandardRules,
-    StringStandard,
-};
+mod support;
 
-fn render_to_source(msg: MessageValidators) -> String {
-    let files = render(&[msg]).expect("render must not fail");
-    files
-        .into_iter()
-        .filter_map(|f| f.content)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+use protoc_gen_protovalidate_buffa::{
+    emit::Options,
+    scan::{FieldKind, FieldValidator, OneofValidator, StringStandard},
+};
+use support::{field, message, render};
 
 fn string_field_with_pattern(field_type: FieldKind) -> FieldValidator {
-    let standard = StandardRules {
-        string: Some(StringStandard {
-            pattern: Some("^a".to_string()),
-            ..Default::default()
-        }),
+    let mut field = field("name", 1, field_type);
+    field.standard.string = Some(StringStandard {
+        pattern: Some("^a".to_string()),
         ..Default::default()
-    };
-    FieldValidator {
-        field_number: 1,
-        field_name: "name".to_string(),
-        rust_name: "name".to_string(),
-        field_type,
-        required: false,
-        ignore: Ignore::Unspecified,
-        standard,
-        cel: Vec::new(),
-        oneof_index: None,
-        oneof_name: None,
-        is_legacy_required: false,
-        is_group: false,
-    }
-}
-
-fn message(
-    field_rules: Vec<FieldValidator>,
-    oneof_rules: Vec<OneofValidator>,
-) -> MessageValidators {
-    MessageValidators {
-        proto_name: "test.v1.M".to_string(),
-        package: "test.v1".to_string(),
-        source_file: "test.proto".to_string(),
-        message_cel: Vec::new(),
-        message_oneofs: Vec::new(),
-        field_rules,
-        oneof_rules,
-        compile_error: None,
-    }
+    });
+    field
 }
 
 /// The emitted `pattern` check must borrow the value through `AsRef`.
@@ -78,7 +40,7 @@ fn assert_pattern_borrows(src: &str) {
 #[test]
 fn optional_string_pattern_borrows_value() {
     let f = string_field_with_pattern(FieldKind::Optional(Box::new(FieldKind::String)));
-    let src = render_to_source(message(vec![f], Vec::new()));
+    let src = render(&[message("M", vec![f])], &Options::default());
     assert_pattern_borrows(&src);
 }
 
@@ -96,6 +58,8 @@ fn oneof_string_pattern_borrows_value() {
         parent_msg_name: "M".to_string(),
         fields: vec![member],
     };
-    let src = render_to_source(message(Vec::new(), vec![oneof]));
+    let mut msg = message("M", Vec::new());
+    msg.oneof_rules = vec![oneof];
+    let src = render(&[msg], &Options::default());
     assert_pattern_borrows(&src);
 }

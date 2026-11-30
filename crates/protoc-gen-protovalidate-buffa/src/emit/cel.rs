@@ -20,8 +20,8 @@ use crate::{
 
 /// Emit message-level CEL; field and item rules use the shared value engine.
 ///
-/// Returns `(statics, calls)` — statics go outside the impl block, calls go
-/// inside the `validate` body after field/oneof blocks.
+/// Returns the checks that go inside the `validate` body after the field and
+/// oneof blocks.
 ///
 /// `schemas` come from [`schemas_for`] for the message and the shape it
 /// validates.
@@ -29,8 +29,7 @@ use crate::{
 pub(crate) fn emit_message_level(
     msg: &MessageValidators,
     schemas: &SchemaIndex,
-) -> (Vec<TokenStream>, Vec<TokenStream>) {
-    let statics = Vec::new();
+) -> Vec<TokenStream> {
     let mut calls = Vec::new();
     let msg_schema = &schemas[&msg.proto_name];
     for rule in &msg.message_cel {
@@ -45,7 +44,7 @@ pub(crate) fn emit_message_level(
             &format!("unsupported CEL: {}", rule.expression),
         ));
     }
-    (statics, calls)
+    calls
 }
 
 #[derive(Clone, Copy)]

@@ -16,15 +16,11 @@
     reason = "generated Buffa and validator modules are compile and behavior fixtures"
 )]
 
-include!(concat!(env!("OUT_DIR"), "/field_name_mounts.rs"));
+mod support;
 
-/// These fixtures only use one-byte tags and payload lengths.
-fn bytes_field(number: u8, value: &[u8]) -> Vec<u8> {
-    assert!(number < 16 && value.len() < 128);
-    let mut bytes = vec![(number << 3) | 2, value.len() as u8];
-    bytes.extend_from_slice(value);
-    bytes
-}
+use support::bytes_field;
+
+include!(concat!(env!("OUT_DIR"), "/field_name_mounts.rs"));
 
 macro_rules! naming_tests {
     ($mode:ident) => {

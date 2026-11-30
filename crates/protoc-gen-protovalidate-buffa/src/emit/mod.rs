@@ -1,6 +1,8 @@
 //! Orchestrate the emit phase: group scanned validators by source `.proto`
 //! file or package, with optional module packaging.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use buffa_codegen::generated::compiler::code_generator_response::File;
 use proc_macro2::TokenStream;
@@ -25,6 +27,10 @@ use crate::scan::MessageValidators;
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent `opt:` key of the plugin"
+)]
 pub struct Options {
     /// Rust module path under which the protobuf message types live —
     /// the `mod.rs` packaging file emits `pub(crate) use <proto_module>::<pkg>::*;`
@@ -40,6 +46,15 @@ pub struct Options {
     /// use the package name as the filename stem, or `__buffa` for the unnamed
     /// package, matching Buffa. Independent of [`Self::packaging`].
     pub file_per_package: bool,
+    /// Emit `impl Validate` for each owned message (default: `true`).
+    /// `#[connect_impl]` validates views only, so a server that validates through
+    /// it can set this to `false`. [`Self::owned`] and [`Self::views`] cannot both
+    /// be `false`.
+    pub owned: bool,
+    /// Emit `impl Validate` for each view type (default: `true`).
+    /// `#[connect_impl]` needs it. [`Self::owned`] and [`Self::views`] cannot both
+    /// be `false`.
+    pub views: bool,
 }
 
 impl Default for Options {
@@ -48,19 +63,96 @@ impl Default for Options {
             proto_module: "crate::proto".to_string(),
             packaging: true,
             file_per_package: false,
+            owned: true,
+            views: true,
         }
+    }
+}
+
+impl Options {
+    /// Parse the `opt:` list of `buf.gen.yaml`: comma-separated `key=value` pairs
+    /// and bare flags. A bare flag means `true`. It reads `proto_module`,
+    /// `packaging`, `file_per_package`, `owned` and `views`. Other keys are
+    /// ignored, so callers can pass the keys of `scan::gather` and the options
+    /// that a later version adds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use protoc_gen_protovalidate_buffa::emit::Options;
+    ///
+    /// let options = Options::parse("packaging=false,owned=false")?;
+    /// assert!(!options.packaging && !options.owned);
+    /// assert!(options.views);
+    /// assert!(Options::parse("owned=false,views=false").is_err());
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a flag is not `true` or `false`, or if
+    /// [`Self::owned`] and [`Self::views`] are both `false`.
+    pub fn parse(parameter: &str) -> Result<Self> {
+        use crate::parameter::flag;
+
+        let mut opts = Self::default();
+        for (key, value) in crate::parameter::pairs(parameter) {
+            match (key, value) {
+                ("proto_module", Some(value)) => opts.proto_module = value.to_string(),
+                ("packaging", _) => opts.packaging = flag(key, value)?,
+                ("file_per_package", _) => opts.file_per_package = flag(key, value)?,
+                ("owned", _) => opts.owned = flag(key, value)?,
+                ("views", _) => opts.views = flag(key, value)?,
+                _ => {}
+            }
+        }
+        opts.check()?;
+        Ok(opts)
+    }
+
+    fn check(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.owned || self.views,
+            "owned and views cannot both be false: the plugin would emit no validators"
+        );
+        Ok(())
+    }
+
+    fn shapes(&self) -> Vec<Shape> {
+        [
+            self.owned.then_some(Shape::Owned),
+            self.views.then_some(Shape::View),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
 pub mod cel;
 pub mod cel_compile;
 pub mod field;
+mod nothing_to_check;
 pub mod oneof;
-pub mod repeated;
+mod repeated;
 mod rule_site;
 mod scalar;
 mod value;
 mod wkt;
+
+struct MessageIndex<'a> {
+    /// CEL schemas, as the validators of one shape read them.
+    schemas: &'a cel::SchemaIndex,
+    /// The messages whose `validate()` can only return `Ok(())`. No validator calls them.
+    nothing_to_check: &'a HashSet<&'a str>,
+}
+
+impl MessageIndex<'_> {
+    fn calls_validate(&self, kind: &crate::scan::FieldKind) -> bool {
+        value::validated_message(kind)
+            .is_some_and(|message| !self.nothing_to_check.contains(message))
+    }
+}
 
 /// Generated message representation targeted by a validation body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,31 +182,30 @@ fn canonical_map_ident(field_number: i32) -> proc_macro2::Ident {
     quote::format_ident!("__pv_map_{field_number}")
 }
 
-fn needs_canonical_map(field: &crate::scan::FieldValidator) -> bool {
+fn needs_canonical_map(field: &crate::scan::FieldValidator, index: &MessageIndex<'_>) -> bool {
     use crate::scan::{FieldKind, Ignore};
 
-    if matches!(field.ignore, Ignore::Always) {
+    if matches!(field.ignore, Ignore::Always) || !matches!(field.field_type, FieldKind::Map { .. })
+    {
         return false;
     }
-    let FieldKind::Map { value, .. } = &field.field_type else {
-        return false;
-    };
     field.standard.map.is_some()
         || !field.cel.is_empty()
         || !field.standard.predefined.is_empty()
-        || matches!(
-            value.as_ref(),
-            FieldKind::Message { full_name } if !full_name.starts_with("google.protobuf.")
-        )
+        || value::value_kinds(&field.field_type).any(|kind| index.calls_validate(kind))
 }
 
-fn canonical_map_bindings(msg: &MessageValidators, shape: Shape) -> Vec<TokenStream> {
+fn canonical_map_bindings(
+    msg: &MessageValidators,
+    shape: Shape,
+    index: &MessageIndex<'_>,
+) -> Vec<TokenStream> {
     if shape == Shape::Owned {
         return Vec::new();
     }
     msg.field_rules
         .iter()
-        .filter(|field| needs_canonical_map(field))
+        .filter(|field| needs_canonical_map(field, index))
         .map(|field| {
             let accessor = field_ident(&field.rust_name);
             let binding = canonical_map_ident(field.field_number);
@@ -165,13 +256,23 @@ pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
 /// and ignores `proto_module`. Set `packaging=false,file_per_package=true` for one
 /// `<package>.validate.rs` per package beside the corresponding Buffa types.
 ///
+/// A message with no rules that holds only such messages gets a `validate()` that
+/// returns `Ok(())`, and no validator calls it. A held message that is not in
+/// `messages` keeps its call.
+///
 /// # Errors
 ///
-/// See [`render`].
+/// Returns an error if [`Options::owned`] and [`Options::views`] are both
+/// `false`. See also [`render`].
 pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Result<Vec<File>> {
     use std::collections::BTreeMap;
 
-    let schemas = cel::build_schema_index(messages);
+    opts.check()?;
+    let inputs = RenderInputs {
+        schemas: cel::build_schema_index(messages),
+        nothing_to_check: nothing_to_check::messages_with_nothing_to_check(messages),
+        shapes: opts.shapes(),
+    };
     let mut groups: BTreeMap<&str, Vec<&MessageValidators>> = BTreeMap::new();
     for m in messages {
         let key = if opts.file_per_package {
@@ -188,7 +289,7 @@ pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Re
     // file under the right `pub mod` nesting.
     let mut by_package: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (key, msgs) in groups {
-        let body = render_file(&msgs, &schemas)?;
+        let body = render_file(&msgs, &inputs)?;
         let stem = if opts.file_per_package {
             let filename = buffa_codegen::package_to_filename(key);
             filename
@@ -397,10 +498,18 @@ fn render_package_node(
     }
 }
 
-fn render_file(msgs: &[&MessageValidators], schemas: &cel::SchemaIndex) -> Result<TokenStream> {
+struct RenderInputs<'a> {
+    /// CEL schemas of every message, before the choice of shape.
+    schemas: cel::SchemaIndex,
+    /// The messages whose `validate()` can only return `Ok(())`.
+    nothing_to_check: HashSet<&'a str>,
+    shapes: Vec<Shape>,
+}
+
+fn render_file(msgs: &[&MessageValidators], inputs: &RenderInputs<'_>) -> Result<TokenStream> {
     let impls: Vec<TokenStream> = msgs
         .iter()
-        .map(|m| render_message(m, schemas))
+        .map(|m| render_message(m, inputs))
         .collect::<Result<_>>()?;
     Ok(quote! {
         use super::*;
@@ -408,7 +517,8 @@ fn render_file(msgs: &[&MessageValidators], schemas: &cel::SchemaIndex) -> Resul
     })
 }
 
-/// Outer attribute set applied to every emitted `impl` / `static`. The code
+/// Outer attribute set applied to every emitted `impl`, except the `impl` of a
+/// message with nothing to check, which has no rule code. The code
 /// is machine-generated and gets included via `include!()`, which means
 /// inner attributes aren't allowed — instead every top-level item carries
 /// an outer allow. Suppresses: unused `mut` on `violations` vectors for
@@ -430,8 +540,24 @@ pub(crate) fn gen_allows() -> TokenStream {
     }
 }
 
-fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result<TokenStream> {
-    use std::collections::HashSet;
+fn validate_impl(
+    attributes: &TokenStream,
+    rust_path: &syn::Type,
+    body: &TokenStream,
+) -> TokenStream {
+    quote! {
+        #attributes
+        impl ::protovalidate_buffa::Validate for #rust_path {
+            fn validate(
+                &self,
+            ) -> ::core::result::Result<(), ::protovalidate_buffa::ValidationError> {
+                #body
+            }
+        }
+    }
+}
+
+fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<TokenStream> {
     // Use only the message name relative to the package — the generated file
     // is included inside the package module, so `use super::*;` brings the
     // type into scope and just the local name is sufficient.
@@ -463,25 +589,30 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
     let view_path =
         syn::parse_str::<syn::Type>(&format!("__buffa::view::{rust_path_str}View<'_>"))?;
 
+    let targets = inputs.shapes.iter().map(|shape| match shape {
+        Shape::Owned => (*shape, &rust_path),
+        Shape::View => (*shape, &view_path),
+    });
+
     let allows = gen_allows();
     if let Some(reason) = &msg.compile_error {
-        let impls = [&rust_path, &view_path].map(|rust_path| {
-            quote! {
-                #allows
-                impl ::protovalidate_buffa::Validate for #rust_path {
-                    fn validate(
-                        &self,
-                    ) -> ::core::result::Result<(), ::protovalidate_buffa::ValidationError> {
-                        Err(::protovalidate_buffa::ValidationError {
-                            compile_error: ::core::option::Option::Some(
-                                ::std::string::String::from(#reason),
-                            ),
-                            ..::core::default::Default::default()
-                        })
-                    }
-                }
-            }
+        let body = quote! {
+            Err(::protovalidate_buffa::ValidationError {
+                compile_error: ::core::option::Option::Some(
+                    ::std::string::String::from(#reason),
+                ),
+                ..::core::default::Default::default()
+            })
+        };
+        let impls = targets.map(|(_, rust_path)| validate_impl(&allows, rust_path, &body));
+        return Ok(quote! {
+            #( #impls )*
         });
+    }
+    if inputs.nothing_to_check.contains(msg.proto_name.as_str()) {
+        let body = quote! { ::core::result::Result::Ok(()) };
+        let impls =
+            targets.map(|(_, rust_path)| validate_impl(&TokenStream::new(), rust_path, &body));
         return Ok(quote! {
             #( #impls )*
         });
@@ -495,17 +626,11 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
         .iter()
         .flat_map(|o| o.fields.iter().map(String::as_str))
         .collect();
-    let owned_schemas = cel::schemas_for(schemas, &msg.package, Shape::Owned);
-    let view_schemas = cel::schemas_for(schemas, &msg.package, Shape::View);
-    let render_field_blocks = |shape| {
+    let render_field_blocks = |shape, index: &MessageIndex<'_>| {
         msg.field_rules
             .iter()
             .map(|f| {
-                let schema = match shape {
-                    Shape::Owned => &owned_schemas,
-                    Shape::View => &view_schemas,
-                };
-                let inner = field::emit(f, schema, shape)?;
+                let inner = field::emit(f, index, shape)?;
                 if !inner.is_empty()
                     && implicit_ignore.contains(f.field_name.as_str())
                     && !matches!(f.ignore, crate::scan::Ignore::Always)
@@ -532,107 +657,62 @@ fn render_message(msg: &MessageValidators, schemas: &cel::SchemaIndex) -> Result
             })
             .collect::<Result<Vec<TokenStream>>>()
     };
-    let owned_field_blocks = render_field_blocks(Shape::Owned)?;
-    let view_field_blocks = render_field_blocks(Shape::View)?;
-    let oneof_blocks: Vec<TokenStream> = msg
-        .oneof_rules
-        .iter()
-        .map(|v| oneof::emit_with_schemas(v, Shape::Owned, &owned_schemas))
-        .collect::<Result<_>>()?;
-    let view_oneof_blocks: Vec<TokenStream> = msg
-        .oneof_rules
-        .iter()
-        .map(|v| oneof::emit_with_schemas(v, Shape::View, &view_schemas))
-        .collect::<Result<_>>()?;
-
-    // `(buf.validate.message).oneof` — fields where at most one may be set.
-    let owned_message_oneof_blocks: Vec<TokenStream> = msg
-        .message_oneofs
-        .iter()
-        .map(|spec| emit_message_oneof(msg, spec, Shape::Owned))
-        .collect();
-    let view_message_oneof_blocks: Vec<TokenStream> = msg
-        .message_oneofs
-        .iter()
-        .map(|spec| emit_message_oneof(msg, spec, Shape::View))
-        .collect();
-
-    let (cel_statics, owned_cel_calls) = cel::emit_message_level(msg, &owned_schemas);
-    let (_, view_cel_calls) = cel::emit_message_level(msg, &view_schemas);
-    let owned_map_bindings = canonical_map_bindings(msg, Shape::Owned);
-    let view_map_bindings = canonical_map_bindings(msg, Shape::View);
-
-    // Wrap each static + impl in the same outer allow set.
-    let statics_with_allows: Vec<TokenStream> = cel_statics
-        .into_iter()
-        .map(|s| quote! { #allows #s })
-        .collect();
-    let render_impl = |rust_path: &syn::Type,
-                       map_bindings: &[TokenStream],
-                       field_blocks: &[TokenStream],
-                       oneof_blocks: &[TokenStream],
-                       message_oneof_blocks: &[TokenStream],
-                       cel_calls: &[TokenStream]| {
-        quote! {
-            #allows
-            impl ::protovalidate_buffa::Validate for #rust_path {
-                fn validate(
-                    &self,
-                ) -> ::core::result::Result<(), ::protovalidate_buffa::ValidationError> {
-                    #( #map_bindings )*
-                    let mut violations: ::std::vec::Vec<::protovalidate_buffa::Violation> =
-                        ::std::vec::Vec::new();
-                    #( #field_blocks )*
-                    #( #oneof_blocks )*
-                    #( #message_oneof_blocks )*
-                    #( #cel_calls )*
-                    // Lift any `__cel_runtime_error__` marker violation to the
-                    // typed `runtime_error` field so callers can pattern-match
-                    // instead of sniffing `rule_id` strings.
-                    if let Some(index) = violations
-                        .iter()
-                        .position(|v| v.rule_id == "__cel_runtime_error__")
-                    {
-                        let v = violations.swap_remove(index);
-                        return ::core::result::Result::Err(
-                            ::protovalidate_buffa::ValidationError {
-                                runtime_error: ::core::option::Option::Some(v.message.into_owned()),
-                                ..::core::default::Default::default()
-                            },
-                        );
-                    }
-                    if violations.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(::protovalidate_buffa::ValidationError {
-                            violations,
-                            ..::core::default::Default::default()
-                        })
-                    }
-                }
+    let mut impls = Vec::new();
+    for (shape, rust_path) in targets {
+        let schemas = cel::schemas_for(&inputs.schemas, &msg.package, shape);
+        let index = MessageIndex {
+            schemas: &schemas,
+            nothing_to_check: &inputs.nothing_to_check,
+        };
+        let map_bindings = canonical_map_bindings(msg, shape, &index);
+        let field_blocks = render_field_blocks(shape, &index)?;
+        let oneof_blocks: Vec<TokenStream> = msg
+            .oneof_rules
+            .iter()
+            .map(|v| oneof::emit_for(v, shape, &index))
+            .collect::<Result<_>>()?;
+        // `(buf.validate.message).oneof` — fields where at most one may be set.
+        let message_oneof_blocks: Vec<TokenStream> = msg
+            .message_oneofs
+            .iter()
+            .map(|spec| emit_message_oneof(msg, spec, shape))
+            .collect();
+        let cel_calls = cel::emit_message_level(msg, &schemas);
+        let body = quote! {
+            #( #map_bindings )*
+            let mut violations: ::std::vec::Vec<::protovalidate_buffa::Violation> =
+                ::std::vec::Vec::new();
+            #( #field_blocks )*
+            #( #oneof_blocks )*
+            #( #message_oneof_blocks )*
+            #( #cel_calls )*
+            // Lift any `__cel_runtime_error__` marker violation to the
+            // typed `runtime_error` field so callers can pattern-match
+            // instead of sniffing `rule_id` strings.
+            if let Some(index) = violations
+                .iter()
+                .position(|v| v.rule_id == "__cel_runtime_error__")
+            {
+                let v = violations.swap_remove(index);
+                return ::core::result::Result::Err(
+                    ::protovalidate_buffa::ValidationError {
+                        runtime_error: ::core::option::Option::Some(v.message.into_owned()),
+                        ..::core::default::Default::default()
+                    },
+                );
             }
-        }
-    };
-    let impls = [
-        render_impl(
-            &rust_path,
-            &owned_map_bindings,
-            &owned_field_blocks,
-            &oneof_blocks,
-            &owned_message_oneof_blocks,
-            &owned_cel_calls,
-        ),
-        render_impl(
-            &view_path,
-            &view_map_bindings,
-            &view_field_blocks,
-            &view_oneof_blocks,
-            &view_message_oneof_blocks,
-            &view_cel_calls,
-        ),
-    ];
+            if violations.is_empty() {
+                Ok(())
+            } else {
+                Err(::protovalidate_buffa::ValidationError {
+                    violations,
+                    ..::core::default::Default::default()
+                })
+            }
+        };
+        impls.push(validate_impl(&allows, rust_path, &body));
+    }
     Ok(quote! {
-        #( #statics_with_allows )*
         #( #impls )*
     })
 }

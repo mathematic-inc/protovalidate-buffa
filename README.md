@@ -224,8 +224,8 @@ Preserve the package hierarchy for cross-package references. Enum validators
 use paths beginning at the top-level protobuf package, so bring those roots
 into scope in each consuming module (for example, `use crate::example;`).
 
-`proto_module` is ignored with `packaging=false`. Omitting both flags preserves
-the existing output. Either bare flag means `true`; both accept explicit
+`proto_module` is ignored with `packaging=false`. Omitting both flags gives the
+default layout. Either bare flag means `true`; both accept explicit
 `true` and `false`, and other values fail generation with an error.
 When switching an existing
 output directory to this mode, remove old generated packaging files once;
@@ -241,12 +241,53 @@ emit::Options {
 }
 ```
 
-Code that previously constructed `Options` with only `proto_module` must add
-`..Default::default()` or set both new fields explicitly.
+Build `Options` with `..Default::default()`, so that a new option does not
+break your code.
 
 Two [runnable examples](examples/packaging/) demonstrate per-source output and
 per-package output with an enum from another package. Both
 exercise validation on owned messages and borrowed views.
+
+### Emit fewer validators
+
+A message with no rules that holds only such messages gets a `validate()` that
+returns `Ok(())`, and no validator calls it. The plugin sees only the messages
+of the files that it generates. A held message from a file that the run does
+not generate keeps its call, so it needs its own `Validate` implementation. Use
+`strategy: all` so that each run sees every file.
+
+Two options decide which `impl Validate` blocks the plugin emits. Each takes
+`true` or `false`, and the bare flag means `true`.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `owned` | `true` | `false` skips the `impl Validate` of each owned message. |
+| `views` | `true` | `false` skips the `impl Validate` of each view type. |
+
+`#[connect_impl]` validates only the request view. It needs the view
+implementations and never calls the owned ones, so a server that validates
+through it can set `owned=false`. Code that calls `validate()` on an owned
+message needs `owned=true`. `owned=false` with `views=false` fails generation,
+because no validator would remain.
+
+```yaml
+- local: protoc-gen-protovalidate-buffa
+  out: gen/protovalidate
+  strategy: all
+  opt: [owned=false]
+```
+
+For in-process generation, set the fields of `emit::Options`.
+`emit::Options::parse` reads `proto_module`, `packaging`, `file_per_package`,
+`owned` and `views` from an `opt:` list. `scan::gather` reads
+`idiomatic_field_names` from `CodeGeneratorRequest.parameter`.
+
+```rust
+emit::Options {
+    owned: false,
+    ..Default::default()
+}
+```
 
 ### Annotate and validate a request
 
@@ -286,7 +327,8 @@ impl UserService for UserServiceImpl {
 and `request.reborrow()` for `OwnedView` parameters. It uses the generated
 view's `Validate` implementation without converting the request to an owned
 message. Regenerate validators with the current codegen plugin to include
-view implementations.
+view implementations. To skip the owned implementations, see
+[Emit fewer validators](#emit-fewer-validators).
 
 ## Error model
 
