@@ -2,7 +2,7 @@
   "crates/protovalidate-buffa": "0.8.0",
   "crates/protovalidate-buffa-protos": "0.7.2",
   "crates/protovalidate-buffa-macros": "0.4.2",
-  "crates/protoc-gen-protovalidate-buffa": "0.12.0",
-  "crates/protovalidate-buffa-conformance": "0.0.30",
-  "examples/packaging": "0.0.12"
+  "crates/protoc-gen-protovalidate-buffa": "0.12.1",
+  "crates/protovalidate-buffa-conformance": "0.0.31",
+  "examples/packaging": "0.0.13"
 }

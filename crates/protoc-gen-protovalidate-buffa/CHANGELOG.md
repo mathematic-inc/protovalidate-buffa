@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/mathematic-inc/protovalidate-buffa/compare/protoc-gen-protovalidate-buffa-v0.12.0...protoc-gen-protovalidate-buffa-v0.12.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **codegen:** Escape Rust keywords in module paths ([#140](https://github.com/mathematic-inc/protovalidate-buffa/issues/140)) ([6e974b6](https://github.com/mathematic-inc/protovalidate-buffa/commit/6e974b6d8bcdb2fbe2f91869bfa6ea3f997d4277))
+
 ## [0.12.0](https://github.com/mathematic-inc/protovalidate-buffa/compare/protoc-gen-protovalidate-buffa-v0.11.0...protoc-gen-protovalidate-buffa-v0.12.0) (2026-11-30)
 
 
