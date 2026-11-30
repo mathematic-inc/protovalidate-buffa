@@ -42,6 +42,7 @@ fn main() {
         "module_tree/runtime/v1/error.proto",
         "module_tree/runtime/v1/collections.proto",
         "module_tree/desktop/v1/error.proto",
+        "module_tree/keyword/type/v1/match.proto",
     ];
     files.extend(module_tree_sources.iter().map(|name| proto_root.join(name)));
     let validation_sources = [

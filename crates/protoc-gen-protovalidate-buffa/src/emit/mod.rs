@@ -35,6 +35,7 @@ pub struct Options {
     /// Rust module path under which the protobuf message types live —
     /// the `mod.rs` packaging file emits `pub(crate) use <proto_module>::<pkg>::*;`
     /// inside each leaf package so local and cross-package type names resolve.
+    /// Write it as plain Rust: a segment that is a keyword needs no `r#`.
     /// Ignored when [`Self::packaging`] is `false`.
     pub proto_module: String,
     /// Emit the `mod.rs` and `<package>.mod.rs` module files (default: `true`).
@@ -235,9 +236,8 @@ pub(crate) fn field_ident(name: &str) -> proc_macro2::Ident {
 ///
 /// # Errors
 ///
-/// Returns an error if any message's Rust path cannot be parsed, if a field
-/// emitter fails (e.g. unsupported enum nesting), or if `prettyplease`
-/// cannot format the generated `TokenStream`.
+/// Returns an error if a field emitter fails (e.g. unsupported enum nesting),
+/// or if `prettyplease` cannot format the generated `TokenStream`.
 pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
     render_with_options(messages, &Options::default())
 }
@@ -401,7 +401,9 @@ struct PackageNode {
 /// per-source file). Inside the leaf module the proto-message crate's
 /// matching package is imported with crate visibility so the generated
 /// `impl Validate for <Type>` blocks resolve `<Type>` by its short name and
-/// sibling packages can reference its enums through this module tree.
+/// sibling packages can reference its enums through this module tree. A
+/// segment that is a Rust keyword is declared and imported as buffa declares it
+/// (`google.type` is `google::r#type`).
 ///
 /// Shape matches the `buffa-codegen` / Connect plugin convention:
 ///
@@ -427,8 +429,7 @@ fn render_mod_rs(
         cur.package = Some(package.clone());
     }
 
-    let proto_module: syn::Path = syn::parse_str(&opts.proto_module)
-        .map_err(|e| anyhow::anyhow!("invalid proto_module path {:?}: {e}", opts.proto_module))?;
+    let proto_module = parse_proto_module(&opts.proto_module)?;
     let body_inner = render_package_node(&root, &[], &proto_module);
     let body = quote! {
         #![allow(
@@ -454,16 +455,43 @@ fn render_mod_rs(
     )
 }
 
+/// Parse [`Options::proto_module`]. The option is plain Rust text, so a keyword
+/// segment such as `type` is written as a raw identifier here. `crate`, `self`,
+/// `super` and `Self` are valid path segments and stay as they are. Text that
+/// is not a path is an error, where `buffa_codegen::idents::rust_path_to_tokens`
+/// panics.
+fn parse_proto_module(proto_module: &str) -> Result<syn::Path> {
+    use proc_macro2::TokenTree;
+    use syn::ext::IdentExt as _;
+
+    let invalid = |reason: &dyn std::fmt::Display| {
+        anyhow::anyhow!("invalid proto_module path {proto_module:?}: {reason}")
+    };
+    let tokens: TokenStream = proto_module.parse().map_err(|e| invalid(&e))?;
+    let escaped: TokenStream = tokens
+        .into_iter()
+        .map(|token| match token {
+            TokenTree::Ident(ident)
+                if !matches!(
+                    ident.to_string().as_str(),
+                    "crate" | "self" | "super" | "Self"
+                ) =>
+            {
+                TokenTree::Ident(field_ident(&ident.unraw().to_string()))
+            }
+            token => token,
+        })
+        .collect();
+    syn::parse2(escaped).map_err(|e| invalid(&e))
+}
+
 fn render_package_node(
     node: &PackageNode,
     path_so_far: &[&str],
     proto_module: &syn::Path,
 ) -> TokenStream {
     let leaf = node.package.as_ref().map_or_else(TokenStream::new, |pkg| {
-        let segs: Vec<syn::Ident> = path_so_far
-            .iter()
-            .map(|s| quote::format_ident!("{}", s))
-            .collect();
+        let segs: Vec<syn::Ident> = path_so_far.iter().copied().map(field_ident).collect();
         let pkg_mod = buffa_codegen::package_to_mod_filename(pkg);
         let pkg_lit = proc_macro2::Literal::string(&pkg_mod);
         let import = if segs.is_empty() {
@@ -480,7 +508,7 @@ fn render_package_node(
         .children
         .iter()
         .map(|(seg, child)| {
-            let ident = quote::format_ident!("{}", seg);
+            let ident = field_ident(seg);
             let mut next = path_so_far.to_vec();
             next.push(seg);
             let inner = render_package_node(child, &next, proto_module);
@@ -542,7 +570,7 @@ pub(crate) fn gen_allows() -> TokenStream {
 
 fn validate_impl(
     attributes: &TokenStream,
-    rust_path: &syn::Type,
+    rust_path: &TokenStream,
     body: &TokenStream,
 ) -> TokenStream {
     quote! {
@@ -569,25 +597,24 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
     // the PascalCase → snake_case transform below.
     let local_name = strip_package_prefix(&msg.proto_name, &msg.package);
     // For nested messages `Outer.Inner.Leaf`, buffa emits
-    // `outer::inner::Leaf` — parent PascalCase segments lowered to snake_case.
-    let segs: Vec<&str> = local_name.split('.').collect();
-    let rust_segs: Vec<String> = segs
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let is_last = i + 1 == segs.len();
+    // `outer::inner::Leaf` — parent PascalCase segments lowered to snake_case,
+    // and a parent that is a keyword (`Type` → `r#type`) escaped.
+    let mut segs = local_name.split('.');
+    let name = segs.next_back().unwrap_or(local_name);
+    let modules: Vec<proc_macro2::Ident> = segs
+        .map(|s| {
             let starts_upper = s.chars().next().is_some_and(char::is_uppercase);
-            if !is_last && starts_upper {
+            field_ident(&if starts_upper {
                 snake_from_pascal(s)
             } else {
-                (*s).to_string()
-            }
+                s.to_string()
+            })
         })
         .collect();
-    let rust_path_str = rust_segs.join("::");
-    let rust_path = syn::parse_str::<syn::Type>(&rust_path_str)?;
-    let view_path =
-        syn::parse_str::<syn::Type>(&format!("__buffa::view::{rust_path_str}View<'_>"))?;
+    let view_name = quote::format_ident!("{}View", name);
+    let name = quote::format_ident!("{}", name);
+    let rust_path = quote! { #( #modules :: )* #name };
+    let view_path = quote! { __buffa::view:: #( #modules :: )* #view_name <'_> };
 
     let targets = inputs.shapes.iter().map(|shape| match shape {
         Shape::Owned => (*shape, &rust_path),

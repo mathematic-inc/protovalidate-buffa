@@ -1,7 +1,7 @@
 //! One implementation per scalar rule family. Callers bind the value and
 //! supply its violation location; field positions never select a rule subset.
 
-use super::rule_site::RuleSite;
+use super::{field_ident, rule_site::RuleSite};
 use crate::scan::{
     BoolStandard, BytesStandard, DoubleStandard, EnumStandard, FieldKind, FloatStandard,
     Int32Standard, Int64Standard, StringStandard, Uint32Standard, Uint64Standard,
@@ -1175,14 +1175,14 @@ fn emit_enum_checks(
 
 /// Resolve a proto fully-qualified name to a local Rust type path.
 ///
-/// E.g. `"example.v1.Foo"` → `syn::Path` for `ClothingType` (the last
-/// segment). The generated file is included inside the correct module so the
-/// local name resolves via the `use super::*;` at the top of the file.
+/// E.g. `"example.v1.Foo"` → `example::v1::Foo`. The generated file is included
+/// inside the correct module so the first segment resolves via the
+/// `use super::*;` at the top of the file.
 ///
 /// Nested types (e.g. `"example.v1.Outer.InnerEnum"`) resolve through
 /// [`resolve_type_from_package`], which lowers parent PascalCase segments
 /// into the snake_case module names buffa emits (`outer::InnerEnum`).
-fn resolve_local_type(full_name: &str) -> Result<syn::Path> {
+fn resolve_local_type(full_name: &str) -> Result<TokenStream> {
     resolve_type_from_package(full_name, "")
 }
 
@@ -1192,8 +1192,9 @@ fn resolve_local_type(full_name: &str) -> Result<syn::Path> {
 /// lowered into snake_case modules. `cur_package` is the current proto
 /// package (e.g. `buf.validate.conformance.cases`). If the target type lives
 /// in a descendant or sibling package, the returned path walks through the
-/// appropriate module segments.
-fn resolve_type_from_package(full_name: &str, cur_package: &str) -> Result<syn::Path> {
+/// appropriate module segments. A module whose name is a Rust keyword is
+/// escaped as buffa declares it (`google.type` → `google::r#type`).
+fn resolve_type_from_package(full_name: &str, cur_package: &str) -> Result<TokenStream> {
     let stripped = full_name.strip_prefix('.').unwrap_or(full_name);
     let segments: Vec<&str> = stripped.split('.').collect();
     if segments.is_empty() {
@@ -1207,10 +1208,9 @@ fn resolve_type_from_package(full_name: &str, cur_package: &str) -> Result<syn::
         .rposition(|s| !s.chars().next().is_some_and(char::is_uppercase))
         .map_or(0, |i| i + 1);
     let pkg_segments: &[&str] = &segments[..split];
-    let type_segments: &[&str] = &segments[split..];
-    if type_segments.is_empty() {
+    let [parents @ .., name] = &segments[split..] else {
         anyhow::bail!("no type segment in: {full_name:?}");
-    }
+    };
 
     // Determine the relative package path from cur_package to target package.
     let cur: Vec<&str> = if cur_package.is_empty() {
@@ -1234,26 +1234,11 @@ fn resolve_type_from_package(full_name: &str, cur_package: &str) -> Result<syn::
     // prefer descending references via package module names when the target
     // is deeper, and otherwise emit a relative path that goes up through
     // `super::`.
-    let mut path = String::new();
-    let descend = &pkg_segments[common..];
-    let ascend_count = cur.len() - common;
-    for _ in 0..ascend_count {
-        path.push_str("super::");
-    }
-    for seg in descend {
-        path.push_str(seg);
-        path.push_str("::");
-    }
-    let last_idx = type_segments.len() - 1;
-    for (i, s) in type_segments.iter().enumerate() {
-        if i == last_idx {
-            path.push_str(s);
-        } else {
-            path.push_str(&to_snake_case(s));
-            path.push_str("::");
-        }
-    }
-    syn::parse_str::<syn::Path>(&path).map_err(Into::into)
+    let ascend = std::iter::repeat_n(quote! { super:: }, cur.len() - common);
+    let descend = pkg_segments[common..].iter().copied().map(field_ident);
+    let parents = parents.iter().map(|s| field_ident(&to_snake_case(s)));
+    let name = format_ident!("{}", name);
+    Ok(quote! { #( #ascend )* #( #descend :: )* #( #parents :: )* #name })
 }
 
 fn to_snake_case(s: &str) -> String {
