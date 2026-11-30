@@ -118,7 +118,6 @@ impl Options {
         Ok(())
     }
 
-    /// The representations that get an `impl Validate`, owned first.
     fn shapes(&self) -> Vec<Shape> {
         [
             self.owned.then_some(Shape::Owned),
@@ -141,7 +140,6 @@ mod scalar;
 mod value;
 mod wkt;
 
-/// What the emitters of one `validate()` body know about the messages of the render.
 struct MessageIndex<'a> {
     /// CEL schemas, as the validators of one shape read them.
     schemas: &'a cel::SchemaIndex,
@@ -150,7 +148,6 @@ struct MessageIndex<'a> {
 }
 
 impl MessageIndex<'_> {
-    /// Whether a validator calls `validate()` on a value of this kind.
     fn calls_validate(&self, kind: &crate::scan::FieldKind) -> bool {
         value::validated_message(kind)
             .is_some_and(|message| !self.nothing_to_check.contains(message))
@@ -501,13 +498,11 @@ fn render_package_node(
     }
 }
 
-/// What every message of one render reads.
 struct RenderInputs<'a> {
     /// CEL schemas of every message, before the choice of shape.
     schemas: cel::SchemaIndex,
     /// The messages whose `validate()` can only return `Ok(())`.
     nothing_to_check: HashSet<&'a str>,
-    /// The representations that get an `impl Validate`.
     shapes: Vec<Shape>,
 }
 
@@ -545,7 +540,6 @@ pub(crate) fn gen_allows() -> TokenStream {
     }
 }
 
-/// An `impl Validate` for `rust_path`, with `body` as the body of `validate()`.
 fn validate_impl(
     attributes: &TokenStream,
     rust_path: &syn::Type,

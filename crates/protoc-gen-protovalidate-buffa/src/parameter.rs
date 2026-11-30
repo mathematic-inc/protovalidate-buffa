@@ -1,7 +1,5 @@
 //! Read the `opt:` list that protoc and buf pass to the plugin.
 
-/// The entries of a comma-separated `opt:` list, trimmed, as a key and the value after
-/// `=`. A bare key has no value. Empty entries are skipped.
 pub(crate) fn pairs(parameter: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
     parameter
         .split(',')
@@ -13,7 +11,6 @@ pub(crate) fn pairs(parameter: &str) -> impl Iterator<Item = (&str, Option<&str>
         })
 }
 
-/// The value of the flag `key`: `true`, `false`, or a bare key, which means `true`.
 pub(crate) fn flag(key: &str, value: Option<&str>) -> anyhow::Result<bool> {
     match value {
         None | Some("true") => Ok(true),

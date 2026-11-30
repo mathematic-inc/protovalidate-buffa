@@ -58,7 +58,6 @@ pub(crate) fn ruled_string(name: &str, number: i32) -> FieldValidator {
     field
 }
 
-/// A message in package `test.v1`, named `test.v1.<name>`.
 pub(crate) fn message(name: &str, field_rules: Vec<FieldValidator>) -> MessageValidators {
     MessageValidators {
         proto_name: format!("test.v1.{name}"),
@@ -112,21 +111,18 @@ pub(crate) fn holder_without_rule(name: &str, position: Position, held: &str) ->
     message
 }
 
-/// A message with a string rule on an integer field, which the plugin cannot compile.
 pub(crate) fn message_with_compile_error(name: &str) -> MessageValidators {
     let mut message = message(name, vec![field("name", 1, FieldKind::String)]);
     message.compile_error = Some("string rules on int32 field".to_owned());
     message
 }
 
-/// A message like `holder_without_rule`, with a rule of its own besides.
 pub(crate) fn holder_with_rule(name: &str, position: Position, held: &str) -> MessageValidators {
     let mut message = holder_without_rule(name, position, held);
     message.field_rules.push(ruled_string("name", 1));
     message
 }
 
-/// Every rendered file, joined.
 pub(crate) fn render(messages: &[MessageValidators], options: &Options) -> String {
     emit::render_with_options(messages, options)
         .expect("render must succeed")

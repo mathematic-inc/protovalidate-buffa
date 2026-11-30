@@ -289,7 +289,6 @@ fn write_field_name_fixtures(
         .expect("write field-name mounts");
 }
 
-/// Run protoc over `sources` into `<out_dir>/<name>.fds`, and decode the result.
 fn compile_descriptors(
     out_dir: &std::path::Path,
     name: &str,
@@ -357,7 +356,6 @@ fn write_fixture_variant(
     }
 }
 
-/// Write each generated file into `directory`.
 fn write_generated(
     directory: &std::path::Path,
     files: Vec<buffa_codegen::generated::compiler::code_generator_response::File>,

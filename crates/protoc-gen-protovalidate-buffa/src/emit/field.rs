@@ -178,7 +178,6 @@ pub(super) fn emit(
     // is present (i.e. non-default). This mirrors protovalidate's semantics:
     // a default-valued required field reports `required` and nothing else.
     if let Some(req) = required_block {
-        // No other rules: nothing to guard.
         if blocks.is_empty() {
             return Ok(req);
         }
@@ -198,7 +197,6 @@ pub(super) fn emit(
     Ok(quote! { #( #blocks )* })
 }
 
-/// `if let Some(<binding>) = <option> { <checks> }`, or nothing when there are no checks.
 fn if_present(binding: &TokenStream, option: &TokenStream, checks: TokenStream) -> TokenStream {
     if checks.is_empty() {
         return checks;

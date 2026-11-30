@@ -37,7 +37,6 @@ enum Position {
 }
 
 impl Position {
-    /// The name of the field that holds a message at this position.
     const fn field(self) -> &'static str {
         match self {
             Self::Direct => "direct",

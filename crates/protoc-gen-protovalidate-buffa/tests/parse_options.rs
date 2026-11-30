@@ -37,7 +37,6 @@ fn proto_module_packaging_and_file_per_package_parse() {
     assert_eq!(options.proto_module, "crate::messages");
     assert!(!options.packaging);
     assert!(options.file_per_package);
-    // A `proto_module` with no value keeps the default.
     assert_eq!(
         Options::parse("proto_module")
             .expect("valid parameter")
