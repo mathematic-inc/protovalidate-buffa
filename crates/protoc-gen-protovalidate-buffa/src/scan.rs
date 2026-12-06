@@ -498,7 +498,7 @@ pub struct StringStandard {
 }
 
 /// Standard rules for a `bytes` field.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct BytesStandard {
     /// `min_len`: minimum length in bytes.
     pub min_len: Option<u64>,

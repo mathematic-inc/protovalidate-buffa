@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
             ..Default::default()
         },
         Err(e) => CodeGeneratorResponse {
-            error: Some(e.to_string()),
+            error: Some(format!("{e:#}")),
             ..Default::default()
         },
     };

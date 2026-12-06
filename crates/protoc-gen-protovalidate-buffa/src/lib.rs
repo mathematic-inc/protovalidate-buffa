@@ -20,4 +20,5 @@
 
 pub mod emit;
 mod parameter;
+mod re2;
 pub mod scan;

@@ -41,6 +41,8 @@ prettyplease = "0.3.0"
 proc-macro2 = "1.0.91"
 protovalidate-buffa-protos = { path = "../protovalidate-buffa-protos", version = "0.7.2" }
 quote = "1.0.35"
+regex = "1.10.0"
+regex-syntax = "0.8.0"
 syn = { version = "3.0.0", features = ["full"] }
 
 [dev-dependencies]
