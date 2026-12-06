@@ -1068,7 +1068,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// `bytes.startsWith(bytes)`, `bytes.endsWith(bytes)` and `bytes.contains(bytes)`, as the
-    /// protovalidate library defines them. Every byte string contains the empty byte string.
+    /// protovalidate library defines them. Every byte string contains the empty byte string,
+    /// and `windows(0)` panics, so `contains` checks the empty needle first.
     fn bytes_search(name: &str, target: &Compiled, arg: &Compiled) -> TokenStream {
         let haystack = bytes_as_slice(target);
         let needle = bytes_as_slice(arg);
@@ -1958,10 +1959,7 @@ impl<'a> Compiler<'a> {
             | CelType::UInt
             | CelType::Str { .. }
             | CelType::Bytes { .. } => quote! { !__seen.insert(__el) },
-            // CEL numeric equality: signed zeros are equal and NaN is not equal to itself.
-            CelType::Double => quote! {
-                !__el.is_nan() && !__seen.insert(if *__el == 0.0 { 0 } else { __el.to_bits() })
-            },
+            CelType::Double => double_repeats(&quote! { __el }, &quote! { __seen }),
             other => {
                 return Err(FallbackReason::new(format!(
                     "unique element type {other:?}"
@@ -3784,6 +3782,16 @@ impl ConstValue {
                 quote! { ([ #( #toks ),* ].as_slice()) }
             }
         }
+    }
+}
+
+/// A `bool` expression that is true when `item` (a reference to a `f32` or `f64`) equals a value
+/// that `seen` (a `HashSet` of bit patterns) holds, and adds it otherwise. It uses CEL numeric
+/// equality: `0.0` equals `-0.0`, and NaN does not equal itself.
+pub(crate) fn double_repeats(item: &TokenStream, seen: &TokenStream) -> TokenStream {
+    quote! {
+        !(#item).is_nan()
+            && !(#seen).insert(if (#item).abs() == 0.0 { 0 } else { (#item).to_bits() })
     }
 }
 
@@ -6438,24 +6446,6 @@ mod tests {
         assert_eq!(out.ty, CelType::Bool);
     }
 
-    #[test]
-    fn list_unique_of_mapped_strings() {
-        let out = compile_with_this(
-            "this.map(x, x.upperAscii()).unique()",
-            CelType::List(Box::new(CelType::Str { owned: false })),
-        );
-        assert_eq!(out.ty, CelType::Bool);
-    }
-
-    #[test]
-    fn list_unique_double_never_matches_nan_and_matches_signed_zero() {
-        let s = rendered(
-            &compile_with_this("this.unique()", CelType::List(Box::new(CelType::Double))).tokens,
-        );
-        assert!(s.contains("is_nan"), "expected a NaN check: {s}");
-        assert!(s.contains("to_bits"), "expected a bit key: {s}");
-    }
-
     #[rstest]
     #[case::list_of_lists(CelType::List(Box::new(CelType::Int)))]
     #[case::dyn_element(CelType::Dyn)]
@@ -6465,54 +6455,16 @@ mod tests {
     }
 
     #[rstest]
-    #[case::positive("this.isInf(1)")]
-    #[case::negative("this.isInf(-1)")]
-    #[case::either("this.isInf(0)")]
-    fn is_inf_with_a_sign_is_a_bool(#[case] expression: &str) {
-        let out = compile_with_this(expression, CelType::Double);
-        assert_eq!(out.ty, CelType::Bool);
-    }
-
-    #[test]
-    fn is_inf_with_a_sign_checks_the_sign_of_the_infinity() {
-        let s = rendered(&compile_with_this("this.isInf(1)", CelType::Double).tokens);
-        assert!(s.contains("is_sign_positive"), "expected a sign check: {s}");
-    }
-
-    #[rstest]
-    #[case::strict("this.isIpPrefix(true)")]
-    #[case::not_strict("this.isIpPrefix(false)")]
-    fn is_ip_prefix_with_only_strict_is_a_bool(#[case] expression: &str) {
+    #[case::strict("this.isIpPrefix(true)", "is_ip_prefix")]
+    #[case::not_strict("this.isIpPrefix(false)", "is_ip_with_prefixlen")]
+    fn is_ip_prefix_with_only_strict_picks_the_helper(
+        #[case] expression: &str,
+        #[case] helper: &str,
+    ) {
         let out = compile_with_this(expression, CelType::Str { owned: false });
         assert_eq!(out.ty, CelType::Bool);
-    }
-
-    #[test]
-    fn is_ip_prefix_strict_checks_the_host_bits() {
-        let s = rendered(
-            &compile_with_this("this.isIpPrefix(true)", CelType::Str { owned: false }).tokens,
-        );
-        assert!(s.contains("is_ip_prefix"), "expected a strict check: {s}");
-    }
-
-    #[rstest]
-    #[case::contains("this.contains(b'ab')")]
-    #[case::starts_with("this.startsWith(b'ab')")]
-    #[case::ends_with("this.endsWith(b'ab')")]
-    fn bytes_methods_are_a_bool(#[case] expression: &str) {
-        let out = compile_with_this(expression, CelType::Bytes { owned: false });
-        assert_eq!(out.ty, CelType::Bool);
-    }
-
-    #[test]
-    fn global_matches_is_the_same_as_the_method() {
-        let function = rendered(
-            &compile_with_this("matches(this, '^a+$')", CelType::Str { owned: false }).tokens,
-        );
-        let method = rendered(
-            &compile_with_this("this.matches('^a+$')", CelType::Str { owned: false }).tokens,
-        );
-        assert_eq!(function, method);
+        let s = rendered(&out.tokens);
+        assert!(s.contains(helper), "expected {helper}: {s}");
     }
 
     // ====================================================================

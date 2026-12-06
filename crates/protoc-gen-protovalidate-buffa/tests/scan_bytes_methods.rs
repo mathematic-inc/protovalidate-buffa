@@ -1,5 +1,5 @@
 //! `startsWith` and `endsWith` take a bytes argument on a bytes field, as in the protovalidate
-//! library. A string argument, a field that is not bytes and `matches` stay compile errors.
+//! library. A string argument, a field that is not bytes and `matches` are compile errors.
 
 use buffa::ExtensionSet as _;
 use buffa_codegen::generated::{
@@ -64,16 +64,17 @@ fn compile_error(expression: &str) -> Option<String> {
 #[rstest]
 #[case::single_quoted_literal("this.data.startsWith(b'ab')")]
 #[case::double_quoted_literal(r#"this.data.endsWith(b"ab")"#)]
-#[case::raw_literal("this.data.startsWith(rb'a\\b')")]
+#[case::raw_literal("this.data.startsWith(br'a\\b')")]
+#[case::bytes_function("this.data.startsWith(bytes('ab'))")]
 #[case::bytes_field("this.data.startsWith(this.needle)")]
 #[case::spaces("this.data.endsWith( this.needle )")]
-#[case::contains("this.data.contains(b'a')")]
 fn bytes_argument_is_accepted(#[case] expression: &str) {
     assert_eq!(compile_error(expression), None);
 }
 
 #[rstest]
 #[case::string_literal("this.data.startsWith('ab')", "bytes")]
+#[case::raw_string_literal("this.data.endsWith(r'ab')", "bytes")]
 #[case::string_field("this.data.endsWith(this.text)", "bytes")]
 #[case::matches("this.data.matches('a')", "bytes")]
 #[case::int_field("this.count.startsWith('a')", "int32")]

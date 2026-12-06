@@ -171,41 +171,30 @@ fn infinity_matches_the_sign(
     Ok(())
 }
 
-#[rstest]
-#[case::empty("", "", &[])]
-#[case::network("10.0.0.0/24", "10.0.0.0/24", &[])]
-#[case::host_bits("10.0.0.1/24", "10.0.0.1/24", &["ip_prefix.strict"])]
-#[case::host_bits_v6("2001:db8::1/32", "2001:db8::1/32", &["ip_prefix.strict"])]
-#[case::no_length("10.0.0.0", "10.0.0.0", &["ip_prefix.strict", "ip_prefix.loose"])]
-#[case::not_an_address("nope", "nope", &["ip_prefix.strict", "ip_prefix.loose"])]
-fn ip_prefix_strict_checks_the_host_bits(
-    #[case] strict: &str,
-    #[case] loose: &str,
-    #[case] expected: &[&str],
-) -> Result<(), buffa::DecodeError> {
-    let message = IpPrefixes {
+fn prefixes(strict: &str, loose: &str, dynamic: &str, is_strict: bool) -> IpPrefixes {
+    IpPrefixes {
         strict: strict.to_owned(),
         loose: loose.to_owned(),
-        ..Default::default()
-    };
-    assert_eq!(failed_rules!(IpPrefixes, message), expected);
-    Ok(())
-}
-
-#[rstest]
-#[case::strict_network("10.0.0.0/24", true, &[])]
-#[case::strict_host_bits("10.0.0.1/24", true, &["ip_prefix.dynamic"])]
-#[case::loose_host_bits("10.0.0.1/24", false, &[])]
-fn ip_prefix_with_a_strict_field(
-    #[case] dynamic: &str,
-    #[case] is_strict: bool,
-    #[case] expected: &[&str],
-) -> Result<(), buffa::DecodeError> {
-    let message = IpPrefixes {
         dynamic: dynamic.to_owned(),
         is_strict,
         ..Default::default()
-    };
+    }
+}
+
+#[rstest]
+#[case::empty(prefixes("", "", "", false), &[])]
+#[case::network(prefixes("10.0.0.0/24", "10.0.0.0/24", "", false), &[])]
+#[case::host_bits(prefixes("10.0.0.1/24", "10.0.0.1/24", "", false), &["ip_prefix.strict"])]
+#[case::host_bits_v6(prefixes("2001:db8::1/32", "2001:db8::1/32", "", false), &["ip_prefix.strict"])]
+#[case::no_length(prefixes("10.0.0.0", "10.0.0.0", "", false), &["ip_prefix.strict", "ip_prefix.loose"])]
+#[case::not_an_address(prefixes("nope", "nope", "", false), &["ip_prefix.strict", "ip_prefix.loose"])]
+#[case::strict_field_network(prefixes("", "", "10.0.0.0/24", true), &[])]
+#[case::strict_field_host_bits(prefixes("", "", "10.0.0.1/24", true), &["ip_prefix.dynamic"])]
+#[case::loose_field_host_bits(prefixes("", "", "10.0.0.1/24", false), &[])]
+fn ip_prefix_checks_the_host_bits_only_when_strict(
+    #[case] message: IpPrefixes,
+    #[case] expected: &[&str],
+) -> Result<(), buffa::DecodeError> {
     assert_eq!(failed_rules!(IpPrefixes, message), expected);
     Ok(())
 }

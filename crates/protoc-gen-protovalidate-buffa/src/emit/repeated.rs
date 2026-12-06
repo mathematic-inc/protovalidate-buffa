@@ -175,10 +175,7 @@ pub(super) fn emit_repeated(
         let field = fp();
         let rule = repeated_rule_path_ty("unique", 3, "Bool");
         let insert = if matches!(element_kind, FieldKind::Float | FieldKind::Double) {
-            // CEL numeric equality: signed zeros match; NaN never matches itself.
-            quote! {
-                !item.is_nan() && !seen.insert(if *item == 0.0 { 0 } else { item.to_bits() })
-            }
+            super::cel_compile::double_repeats(&quote! { item }, &quote! { seen })
         } else {
             quote! { !seen.insert(item) }
         };

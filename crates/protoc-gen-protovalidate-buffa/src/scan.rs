@@ -1566,7 +1566,7 @@ fn check_message_cel_type_errors(cels: &[CelRule], fields: &[FieldValidator]) ->
                     {
                         let underlying = cel_underlying_kind(kind);
                         let is_bytes_search = matches!(underlying, FieldKind::Bytes)
-                            && argument_is_bytes(&bytes[j..], &kinds);
+                            && !argument_is_string(&bytes[j..], &kinds);
                         if !matches!(underlying, FieldKind::String) && !is_bytes_search {
                             return Some(format!(
                                 "expression incorrectly treats an {} field as a string",
@@ -1590,28 +1590,30 @@ fn has_string_method_call(bytes: &[u8]) -> bool {
         || bytes.starts_with(b".matches(")
 }
 
-/// Whether `call`, which starts at `.startsWith(` or `.endsWith(`, takes a bytes literal or a
-/// bytes field of the message. The protovalidate library defines both methods for bytes.
-fn argument_is_bytes(call: &[u8], kinds: &std::collections::HashMap<&str, &FieldKind>) -> bool {
+/// Whether the argument of the method call at the start of `call` is a string. A `bytes` field
+/// accepts `startsWith` and `endsWith` with bytes, as the protovalidate library defines them, so
+/// only an argument that is provably not bytes is a mismatch: a string literal, or a field of the
+/// message that is not `bytes`. `matches` takes a string only.
+fn argument_is_string(call: &[u8], kinds: &std::collections::HashMap<&str, &FieldKind>) -> bool {
     let Some(argument) = call
         .strip_prefix(b".startsWith(")
         .or_else(|| call.strip_prefix(b".endsWith("))
     else {
-        return false;
+        return true;
     };
     let argument = argument.trim_ascii_start();
-    // A bytes literal starts with `b`, and may also have `r`, in either order and case.
-    let prefix = argument
-        .iter()
-        .take_while(|byte| matches!(byte.to_ascii_lowercase(), b'b' | b'r'))
-        .count();
-    if prefix <= 2
-        && argument[..prefix]
-            .iter()
-            .any(|byte| byte.eq_ignore_ascii_case(&b'b'))
-        && matches!(argument.get(prefix), Some(b'\'' | b'"'))
-    {
-        return true;
+    let bytes_prefix = usize::from(
+        argument
+            .first()
+            .is_some_and(|b| b.eq_ignore_ascii_case(&b'b')),
+    );
+    let raw_prefix = usize::from(
+        argument
+            .get(bytes_prefix)
+            .is_some_and(|r| r.eq_ignore_ascii_case(&b'r')),
+    );
+    if matches!(argument.get(bytes_prefix + raw_prefix), Some(b'\'' | b'"')) {
+        return bytes_prefix == 0;
     }
     let Some(field) = argument.strip_prefix(b"this.") else {
         return false;
@@ -1623,7 +1625,7 @@ fn argument_is_bytes(call: &[u8], kinds: &std::collections::HashMap<&str, &Field
     std::str::from_utf8(&field[..end])
         .ok()
         .and_then(|name| kinds.get(name))
-        .is_some_and(|kind| matches!(cel_underlying_kind(kind), FieldKind::Bytes))
+        .is_some_and(|kind| !matches!(cel_underlying_kind(kind), FieldKind::Bytes))
 }
 
 fn cel_underlying_kind(kind: &FieldKind) -> &FieldKind {
