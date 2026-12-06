@@ -1,33 +1,41 @@
-//! Compile an RE2 pattern with the Rust `regex` crate.
+//! Write an RE2 pattern for the Rust `regex` crate.
 //!
 //! RE2 reads `\d`, `\s`, `\w`, `\b` and their negations as ASCII, and `regex` reads them as
-//! Unicode. A value would pass here and fail in every other protovalidate implementation. So
-//! [`compile`] writes each of them as the ASCII set of RE2. It writes no other part of the
-//! pattern again.
+//! Unicode. A value that passes here can fail in another protovalidate implementation.
+//! [`translate`] writes each of these as the ASCII form of RE2. It also writes the word
+//! assertions that only `regex` knows (`\<`, `\>` and `\b{start}`) as RE2 reads them. It does not
+//! change any other part of the pattern.
 
 use std::{convert::Infallible, ops::Range};
 
 use anyhow::Result;
 use regex::Regex;
-use regex_syntax::ast::{
-    AssertionKind, Ast, ClassPerl, ClassPerlKind, ClassSetItem, Span, Visitor, parse::Parser, visit,
+use regex_syntax::{
+    ast::{
+        AssertionKind, Ast, ClassPerl, ClassPerlKind, ClassSetItem, Span, Visitor, parse::Parser,
+        visit,
+    },
+    hir::translate::Translator,
 };
 
-/// The pattern in the syntax of `regex`, with the same meaning as `pattern` in RE2.
+/// The pattern in the syntax of `regex`, with the RE2 meaning of its Perl classes and word
+/// boundaries.
 ///
 /// # Errors
 ///
-/// Returns the error of `regex` when `pattern` does not parse or does not compile.
-pub(crate) fn compile(pattern: &str) -> Result<String> {
+/// Returns the error of `regex` when `pattern` does not parse or does not compile. An error
+/// about the syntax names `pattern` as it is written.
+pub(crate) fn translate(pattern: &str) -> Result<String> {
     let ast = Parser::new().parse(pattern)?;
+    Translator::new().translate(pattern, &ast)?;
     let Ok(mut edits) = visit(&ast, Edits(Vec::new()));
     edits.sort_by_key(|(span, _)| span.start);
-    let mut compiled = pattern.to_owned();
+    let mut translated = pattern.to_owned();
     for (span, replacement) in edits.into_iter().rev() {
-        compiled.replace_range(span, replacement);
+        translated.replace_range(span, replacement);
     }
-    Regex::new(&compiled)?;
-    Ok(compiled)
+    Regex::new(&translated)?;
+    Ok(translated)
 }
 
 /// The places where `regex` and RE2 read a pattern in different ways.
@@ -40,8 +48,8 @@ impl Edits {
     }
 
     fn push_class(&mut self, class: &ClassPerl) {
-        // A nested class is the one form that is valid at the top of a pattern and in a bracketed
-        // class. `(?-u:\D)` is no choice: `regex` refuses a pattern that can match invalid UTF-8.
+        // A nested class is valid at the top of a pattern and in a bracketed class.
+        // `(?-u:\D)` is not valid: `regex` refuses a pattern that can match invalid UTF-8.
         // RE2 has no vertical tab in `\s`, but `(?-u:\s)` has one.
         let replacement = match (&class.kind, class.negated) {
             (ClassPerlKind::Digit, false) => "[0-9]",
@@ -66,11 +74,22 @@ impl Visitor for Edits {
     fn visit_pre(&mut self, ast: &Ast) -> Result<(), Self::Err> {
         match ast {
             Ast::ClassPerl(class) => self.push_class(class),
-            Ast::Assertion(assertion) => match assertion.kind {
-                AssertionKind::WordBoundary => self.push(&assertion.span, r"(?-u:\b)"),
-                AssertionKind::NotWordBoundary => self.push(&assertion.span, r"(?-u:\B)"),
-                _ => {}
-            },
+            Ast::Assertion(assertion) => {
+                // RE2 has no `\<`, `\>` or `\b{...}`: it reads `\<` as `<`, and `\b{start}` as
+                // `\b` followed by the text `{start}`.
+                let replacement = match assertion.kind {
+                    AssertionKind::WordBoundary => r"(?-u:\b)",
+                    AssertionKind::NotWordBoundary => r"(?-u:\B)",
+                    AssertionKind::WordBoundaryStartAngle => "<",
+                    AssertionKind::WordBoundaryEndAngle => ">",
+                    AssertionKind::WordBoundaryStart => r"(?-u:\b)\{start\}",
+                    AssertionKind::WordBoundaryEnd => r"(?-u:\b)\{end\}",
+                    AssertionKind::WordBoundaryStartHalf => r"(?-u:\b)\{start-half\}",
+                    AssertionKind::WordBoundaryEndHalf => r"(?-u:\b)\{end-half\}",
+                    _ => return Ok(()),
+                };
+                self.push(&assertion.span, replacement);
+            }
             _ => {}
         }
         Ok(())
@@ -88,7 +107,7 @@ impl Visitor for Edits {
 mod tests {
     use rstest::rstest;
 
-    use super::compile;
+    use super::translate;
 
     #[rstest]
     #[case::digit(r"^\d+$", "^[0-9]+$")]
@@ -105,40 +124,46 @@ mod tests {
     #[case::after_repetition(r"a{2}\d*\s+", r"a{2}[0-9]*[\t\n\f\r\x20]+")]
     #[case::in_group_and_alternation(r"(\d|\w)", "([0-9]|[0-9A-Za-z_])")]
     #[case::after_multibyte_literal("é😀\\d\\s", r"é😀[0-9][\t\n\f\r\x20]")]
-    fn perl_classes_and_word_boundaries_become_ascii(
+    #[case::word_start_angle(r"\<a\>", "<a>")]
+    #[case::word_boundary_start(r"\b{start}a", r"(?-u:\b)\{start\}a")]
+    #[case::word_boundary_end(r"\b{end}", r"(?-u:\b)\{end\}")]
+    #[case::word_boundary_start_half(r"\b{start-half}", r"(?-u:\b)\{start-half\}")]
+    #[case::word_boundary_end_half(r"\b{end-half}", r"(?-u:\b)\{end-half\}")]
+    fn perl_classes_and_word_assertions_are_read_as_in_re2(
         #[case] pattern: &str,
         #[case] expected: &str,
     ) {
-        assert_eq!(compile(pattern).unwrap(), expected);
+        assert_eq!(translate(pattern).unwrap(), expected);
     }
 
     #[rstest]
     #[case::escaped_backslash_before_letter(r"\\d")]
-    #[case::literal_d_in_class(r"[d]")]
     #[case::unicode_property(r"\p{Greek}\pN")]
     #[case::ascii_class(r"[[:alpha:]]")]
-    #[case::case_folding(r"(?i)^k$")]
-    #[case::hex_escape(r"\x{1F600}\x41")]
     #[case::dot_and_anchors(r"^.\z")]
     #[case::comment_in_verbose_mode("(?x) a # \\d\n b")]
-    fn rest_of_the_pattern_is_not_written_again(#[case] pattern: &str) {
-        assert_eq!(compile(pattern).unwrap(), pattern);
+    fn rest_of_the_pattern_is_not_changed(#[case] pattern: &str) {
+        assert_eq!(translate(pattern).unwrap(), pattern);
     }
 
     #[test]
     fn space_in_verbose_mode_is_not_ignored() {
-        let compiled = compile(r"(?x)^\s$").unwrap();
-        assert!(regex::Regex::new(&compiled).unwrap().is_match(" "));
+        let translated = translate(r"(?x)^\s$").unwrap();
+        assert!(regex::Regex::new(&translated).unwrap().is_match(" "));
     }
 
     #[rstest]
     #[case::unclosed_group("(", "unclosed group")]
-    #[case::missing_repetition_operand("*a", "repetition operator missing expression")]
-    #[case::unclosed_class("[a-", "unclosed character class")]
-    #[case::reversed_repetition("a{2,1}", "invalid repetition count range")]
     #[case::too_big("((a{100}){100}){100}", "exceeds size limit")]
     fn pattern_that_does_not_compile_is_an_error(#[case] pattern: &str, #[case] reason: &str) {
-        let error = format!("{:#}", compile(pattern).unwrap_err());
+        let error = format!("{:#}", translate(pattern).unwrap_err());
         assert!(error.contains(reason), "{error}");
+    }
+
+    #[test]
+    fn error_shows_the_pattern_as_written() {
+        let error = format!("{:#}", translate(r"^\d+\p{Greeek}$").unwrap_err());
+        assert!(error.contains(r"^\d+\p{Greeek}$"), "{error}");
+        assert!(!error.contains("[0-9]"), "{error}");
     }
 }

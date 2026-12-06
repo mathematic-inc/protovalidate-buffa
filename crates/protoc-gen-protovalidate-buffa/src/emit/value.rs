@@ -1,7 +1,7 @@
 //! Compose rules for a bound value. Ignore policy encloses standard rules,
 //! custom rules, and recursion together; no successful emission skips a stage.
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use proc_macro2::TokenStream;
 use quote::quote;
 
@@ -53,10 +53,12 @@ pub(super) fn emit(
         if let FieldKind::Message { full_name } = inner {
             checks.extend(wkt::emit(&rules.standard, full_name, &access, site));
         } else {
-            checks.extend(
-                scalar::emit_scalar_rules(&access, inner, &rules.standard, site)
-                    .with_context(|| format!("field `{}`", rules.field_name))?,
-            );
+            checks.extend(scalar::emit_scalar_rules(
+                &access,
+                inner,
+                &rules.standard,
+                site,
+            )?);
         }
         checks.extend(emit_custom(
             inner,

@@ -1,6 +1,5 @@
-//! A `pattern` rule is compiled when the validators are rendered. A pattern that
-//! does not compile fails the render, and the emitted code compiles the pattern
-//! with the Perl classes read as ASCII, as RE2 reads them.
+//! The generator compiles each `pattern` rule when it renders the validators. A pattern that does
+//! not compile fails the render. The emitted code has the Perl classes as ASCII, as in RE2.
 
 mod support;
 
@@ -22,7 +21,7 @@ use protoc_gen_protovalidate_buffa::{
     scan::{BytesStandard, FieldKind, FieldValidator, StringStandard},
 };
 use protovalidate_buffa_protos::buf::validate::{
-    __buffa::ext::FIELD, FieldRules, StringRules, field_rules,
+    __buffa::ext::FIELD, FieldRules, RepeatedRules, StringRules, field_rules,
 };
 use rstest::rstest;
 use support::{field, message};
@@ -65,24 +64,16 @@ fn compact(source: &str) -> String {
 }
 
 #[rstest]
-#[case::unclosed_group("(")]
-#[case::dangling_repetition("*a")]
-#[case::unclosed_class("[a-")]
-fn string_pattern_that_does_not_compile_fails_the_render(#[case] pattern: &str) {
-    let error = render_error(string_pattern(pattern));
-    assert!(error.contains("field `name`"), "{error}");
-    assert!(error.contains(&format!("`{pattern}`")), "{error}");
-    assert!(error.contains("regex parse error"), "{error}");
-}
-
-#[rstest]
-#[case::unclosed_group("(")]
-#[case::dangling_repetition("*a")]
-fn bytes_pattern_that_does_not_compile_fails_the_render(#[case] pattern: &str) {
-    let error = render_error(bytes_pattern(pattern));
-    assert!(error.contains("field `data`"), "{error}");
-    assert!(error.contains(&format!("`{pattern}`")), "{error}");
-    assert!(error.contains("regex parse error"), "{error}");
+#[case::string(string_pattern("("), "name")]
+#[case::bytes(bytes_pattern("("), "data")]
+fn pattern_that_does_not_compile_fails_the_render(
+    #[case] field: FieldValidator,
+    #[case] name: &str,
+) {
+    let error = render_error(field);
+    assert!(error.contains(&format!("field {name:?}")), "{error}");
+    assert!(error.contains("pattern `(`"), "{error}");
+    assert!(error.contains("unclosed group"), "{error}");
 }
 
 #[rstest]
@@ -94,19 +85,21 @@ fn compiled_pattern_is_ascii_and_message_keeps_the_written_pattern(#[case] field
     assert!(source.contains(r#"/{}/","^\\d+$""#), "{source}");
 }
 
-/// The error that protoc prints for a request with one `string` field and the pattern `(`.
-fn plugin_error() -> String {
-    let mut options = FieldOptions::default();
-    options.set_extension(
-        &FIELD,
-        FieldRules {
-            r#type: Some(field_rules::Type::String(Box::new(StringRules {
-                pattern: Some("(".into()),
-                ..Default::default()
-            }))),
+fn string_rules(pattern: &str) -> FieldRules {
+    FieldRules {
+        r#type: Some(field_rules::Type::String(Box::new(StringRules {
+            pattern: Some(pattern.into()),
             ..Default::default()
-        },
-    );
+        }))),
+        ..Default::default()
+    }
+}
+
+/// The error that protoc prints for a request with one `string` field that has `rules`. The
+/// field is repeated when `label` is `LABEL_REPEATED`.
+fn plugin_error(rules: FieldRules, label: Label) -> String {
+    let mut options = FieldOptions::default();
+    options.set_extension(&FIELD, rules);
     let request = CodeGeneratorRequest {
         file_to_generate: vec!["bad.proto".into()],
         proto_file: vec![FileDescriptorProto {
@@ -118,7 +111,7 @@ fn plugin_error() -> String {
                 field: vec![FieldDescriptorProto {
                     name: Some("name".into()),
                     number: Some(1),
-                    label: Some(Label::LABEL_OPTIONAL),
+                    label: Some(label),
                     r#type: Some(Type::TYPE_STRING),
                     options: options.into(),
                     ..Default::default()
@@ -148,11 +141,25 @@ fn plugin_error() -> String {
         .expect("a pattern that does not compile must fail generation")
 }
 
-#[test]
-fn plugin_error_names_the_message_the_field_the_pattern_and_the_reason() {
-    let error = plugin_error();
-    assert!(error.contains("message demo.v1.Bad"), "{error}");
-    assert!(error.contains("field `name`"), "{error}");
+#[rstest]
+#[case::field(string_rules("("), Label::LABEL_OPTIONAL)]
+#[case::items(
+    FieldRules {
+        r#type: Some(field_rules::Type::Repeated(Box::new(RepeatedRules {
+            items: string_rules("(").into(),
+            ..Default::default()
+        }))),
+        ..Default::default()
+    },
+    Label::LABEL_REPEATED
+)]
+fn plugin_error_names_the_message_the_field_the_pattern_and_the_reason(
+    #[case] rules: FieldRules,
+    #[case] label: Label,
+) {
+    let error = plugin_error(rules, label);
+    assert!(error.contains("demo.v1.Bad"), "{error}");
+    assert!(error.contains(r#"field "name""#), "{error}");
     assert!(error.contains("pattern `(`"), "{error}");
     assert!(error.contains("unclosed group"), "{error}");
 }

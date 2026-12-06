@@ -62,7 +62,7 @@ fn emit_string_value(
 
     if let Some(pat) = &s.pattern {
         let pat_str = pat.as_str();
-        let compiled = re2::compile(pat_str)
+        let translated = re2::translate(pat_str)
             .with_context(|| format!("pattern `{pat_str}` does not compile"))?;
         let cache_ident = format_ident!("RE_PATTERN");
         let field = site.field_path();
@@ -72,7 +72,7 @@ fn emit_string_value(
                 static #cache_ident: ::std::sync::OnceLock<::protovalidate_buffa::regex::Regex> =
                     ::std::sync::OnceLock::new();
                 let re = #cache_ident.get_or_init(|| {
-                    ::protovalidate_buffa::regex::Regex::new(#compiled)
+                    ::protovalidate_buffa::regex::Regex::new(#translated)
                         .expect("the generator compiled this pattern")
                 });
                 if !re.is_match(#value_str) {
@@ -733,7 +733,7 @@ fn emit_bytes_value(
 
     if let Some(pat) = &b.pattern {
         let pat_str = pat.as_str();
-        let compiled = re2::compile(pat_str)
+        let translated = re2::translate(pat_str)
             .with_context(|| format!("pattern `{pat_str}` does not compile"))?;
         let cache_ident = format_ident!("RE_BYTES_PATTERN");
         let field = site.field_path();
@@ -743,7 +743,7 @@ fn emit_bytes_value(
                 static #cache_ident: ::std::sync::OnceLock<::protovalidate_buffa::regex::Regex> =
                     ::std::sync::OnceLock::new();
                 let re = #cache_ident.get_or_init(|| {
-                    ::protovalidate_buffa::regex::Regex::new(#compiled)
+                    ::protovalidate_buffa::regex::Regex::new(#translated)
                         .expect("the generator compiled this pattern")
                 });
                 match ::std::str::from_utf8(#value_slice) {

@@ -1067,7 +1067,7 @@ impl<'a> Compiler<'a> {
         // false is the safe under-approximation (the resulting rule will
         // simply not match).
         if let Some(ConstValue::Str(p)) = &pattern.constant {
-            let pat = re2::compile(p).map_err(|error| {
+            let pat = re2::translate(p).map_err(|error| {
                 FallbackReason::runtime_error(format!("matches(): pattern `{p}`: {error:#}"))
             })?;
             return Ok(quote! {

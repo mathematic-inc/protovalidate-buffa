@@ -524,7 +524,7 @@ struct RenderInputs<'a> {
 fn render_file(msgs: &[&MessageValidators], inputs: &RenderInputs<'_>) -> Result<TokenStream> {
     let impls: Vec<TokenStream> = msgs
         .iter()
-        .map(|m| render_message(m, inputs).with_context(|| format!("message {}", m.proto_name)))
+        .map(|m| render_message(m, inputs).with_context(|| m.proto_name.clone()))
         .collect::<Result<_>>()?;
     Ok(quote! {
         use super::*;
@@ -633,7 +633,8 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
         msg.field_rules
             .iter()
             .map(|f| {
-                let inner = field::emit(f, index, shape)?;
+                let inner = field::emit(f, index, shape)
+                    .with_context(|| format!("field {:?}", f.field_name))?;
                 if !inner.is_empty()
                     && implicit_ignore.contains(f.field_name.as_str())
                     && !matches!(f.ignore, crate::scan::Ignore::Always)
