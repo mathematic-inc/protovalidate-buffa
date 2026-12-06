@@ -1565,7 +1565,9 @@ fn check_message_cel_type_errors(cels: &[CelRule], fields: &[FieldValidator]) ->
                         && let Some(kind) = kinds.get(ident)
                     {
                         let underlying = cel_underlying_kind(kind);
-                        if !matches!(underlying, FieldKind::String) {
+                        let is_bytes_search = matches!(underlying, FieldKind::Bytes)
+                            && argument_is_bytes(&bytes[j..], &kinds);
+                        if !matches!(underlying, FieldKind::String) && !is_bytes_search {
                             return Some(format!(
                                 "expression incorrectly treats an {} field as a string",
                                 kind_family_name(underlying)
@@ -1586,6 +1588,42 @@ fn has_string_method_call(bytes: &[u8]) -> bool {
     bytes.starts_with(b".startsWith(")
         || bytes.starts_with(b".endsWith(")
         || bytes.starts_with(b".matches(")
+}
+
+/// Whether `call`, which starts at `.startsWith(` or `.endsWith(`, takes a bytes literal or a
+/// bytes field of the message. The protovalidate library defines both methods for bytes.
+fn argument_is_bytes(call: &[u8], kinds: &std::collections::HashMap<&str, &FieldKind>) -> bool {
+    let Some(argument) = call
+        .strip_prefix(b".startsWith(")
+        .or_else(|| call.strip_prefix(b".endsWith("))
+    else {
+        return false;
+    };
+    let argument = argument.trim_ascii_start();
+    // A bytes literal starts with `b`, and may also have `r`, in either order and case.
+    let prefix = argument
+        .iter()
+        .take_while(|byte| matches!(byte.to_ascii_lowercase(), b'b' | b'r'))
+        .count();
+    if prefix <= 2
+        && argument[..prefix]
+            .iter()
+            .any(|byte| byte.eq_ignore_ascii_case(&b'b'))
+        && matches!(argument.get(prefix), Some(b'\'' | b'"'))
+    {
+        return true;
+    }
+    let Some(field) = argument.strip_prefix(b"this.") else {
+        return false;
+    };
+    let end = field
+        .iter()
+        .position(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_'))
+        .unwrap_or(field.len());
+    std::str::from_utf8(&field[..end])
+        .ok()
+        .and_then(|name| kinds.get(name))
+        .is_some_and(|kind| matches!(cel_underlying_kind(kind), FieldKind::Bytes))
 }
 
 fn cel_underlying_kind(kind: &FieldKind) -> &FieldKind {
