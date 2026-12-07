@@ -68,6 +68,8 @@ use cel::common::ast::{
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
+use crate::re2;
+
 /// Why a CEL expression could not be transpiled.
 ///
 /// Most reasons are "unsupported by the transpiler", but a small set
@@ -1055,20 +1057,23 @@ impl<'a> Compiler<'a> {
         target_str: &TokenStream,
         pattern: &Compiled,
     ) -> Result<TokenStream, FallbackReason> {
-        // Literal pattern: bake into a `OnceLock<Regex>` so the compile
-        // happens once at first call. Dynamic pattern: compile per-call.
-        // The dynamic path returns `false` on an invalid pattern instead
-        // of raising — CEL's `matches()` raises a runtime error on an
-        // unparseable regex, but emitting one here would require a
+        // Literal pattern: compile it here, so that a pattern that does not
+        // compile is a CEL runtime error, and cache the `Regex` in a
+        // `OnceLock`. Dynamic pattern: compile per-call, with Unicode Perl
+        // classes. The dynamic path returns `false` on an invalid pattern
+        // instead of raising — CEL's `matches()` raises a runtime error on
+        // an unparseable regex, but emitting one here would require a
         // violation-construction site the inner expression doesn't have;
         // false is the safe under-approximation (the resulting rule will
         // simply not match).
         if let Some(ConstValue::Str(p)) = &pattern.constant {
-            let pat = p.clone();
+            let pat = re2::translate(p).map_err(|error| {
+                FallbackReason::runtime_error(format!("matches(): pattern `{p}`: {error:#}"))
+            })?;
             return Ok(quote! {
                 ({
                     static __RE: ::std::sync::OnceLock<::protovalidate_buffa::regex::Regex> = ::std::sync::OnceLock::new();
-                    let re = __RE.get_or_init(|| ::protovalidate_buffa::regex::Regex::new(#pat).expect("CEL regex compile"));
+                    let re = __RE.get_or_init(|| ::protovalidate_buffa::regex::Regex::new(#pat).expect("the generator compiled this pattern"));
                     re.is_match(#target_str)
                 })
             });
@@ -5571,6 +5576,36 @@ mod tests {
         assert!(
             s.contains("OnceLock < :: protovalidate_buffa :: regex :: Regex >"),
             "expected cached Regex: {s}"
+        );
+    }
+
+    #[test]
+    fn string_matches_literal_pattern_reads_perl_classes_as_ascii() {
+        let out = compile_with_this(r"this.matches('^\\d+$')", CelType::Str { owned: false });
+        let s = rendered(&out.tokens);
+        assert!(s.contains(r#""^[0-9]+$""#), "expected ASCII class: {s}");
+    }
+
+    #[test]
+    fn string_matches_literal_pattern_that_does_not_compile_is_a_runtime_error() {
+        let mut c = Compiler::new();
+        c.bind(
+            "this",
+            Binding {
+                rust_expr: quote! { __this },
+                ty: CelType::Str { owned: false },
+                constant: None,
+            },
+        );
+        let error = c
+            .compile("this.matches('(')")
+            .expect_err("a pattern that does not compile is an error");
+        assert_eq!(error.kind, FallbackKind::RuntimeError);
+        assert!(error.message.contains("pattern `(`"), "{}", error.message);
+        assert!(
+            error.message.contains("unclosed group"),
+            "{}",
+            error.message
         );
     }
 

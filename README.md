@@ -72,8 +72,9 @@ Compared to reflection-based implementations, the codegen approach has two chara
 - **No runtime descriptor lookup.** Every `validate()` is a direct struct field
   walk that LLVM can inline.
 - **Schema-aware compile errors.** Rule / field type mismatches, malformed
-  `message.oneof` specs, and CEL expressions that reference non-existent fields
-  surface at codegen time rather than at the first call.
+  `message.oneof` specs, `pattern` rules that do not compile, and CEL
+  expressions that reference non-existent fields surface at codegen time rather
+  than at the first call.
 
 [prost]: https://github.com/tokio-rs/prost
 
