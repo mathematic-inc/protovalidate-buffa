@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package validation.cel_functions;
+
+import "buf/validate/validate.proto";
+
+// https://github.com/mathematic-inc/protovalidate-buffa/discussions/142
+message Entry {
+  string name = 1;
+}
+
+// https://github.com/mathematic-inc/protovalidate-buffa/discussions/142
+message UniqueEntries {
+  option (buf.validate.message).cel = {
+    id: "example.entry_names_unique"
+    message: "entry names must be unique"
+    expression: "this.entries.map(entry, entry.name).unique()"
+  };
+
+  repeated Entry entries = 1;
+}
+
+message UniqueScalars {
+  option (buf.validate.message).cel = {
+    id: "unique.bool_list"
+    expression: "this.flags.unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "unique.int_list"
+    expression: "this.amounts.unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "unique.uint_list"
+    expression: "this.counts.unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "unique.double_list"
+    expression: "this.ratios.unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "unique.string_list"
+    expression: "this.names.unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "unique.bytes_list"
+    expression: "this.blobs.unique()"
+  };
+
+  repeated bool flags = 1;
+  repeated int64 amounts = 2;
+  repeated uint32 counts = 3;
+  repeated double ratios = 4;
+  repeated string names = 5;
+  repeated bytes blobs = 6;
+  repeated string tags = 7 [(buf.validate.field).cel = {
+    id: "unique.field_level"
+    expression: "this.unique()"
+  }];
+}
+
+message InfiniteDouble {
+  option (buf.validate.message).cel = {
+    id: "inf.any"
+    expression: "!this.value.isInf()"
+  };
+  option (buf.validate.message).cel = {
+    id: "inf.zero"
+    expression: "!this.value.isInf(0)"
+  };
+  option (buf.validate.message).cel = {
+    id: "inf.positive"
+    expression: "!this.value.isInf(1)"
+  };
+  option (buf.validate.message).cel = {
+    id: "inf.negative"
+    expression: "!this.value.isInf(-1)"
+  };
+  option (buf.validate.message).cel = {
+    id: "inf.dynamic"
+    expression: "!this.value.isInf(this.sign)"
+  };
+
+  double value = 1;
+  int64 sign = 2;
+}
+
+message IpPrefixes {
+  option (buf.validate.message).cel = {
+    id: "ip_prefix.strict"
+    expression: "this.strict == '' || this.strict.isIpPrefix(true)"
+  };
+  option (buf.validate.message).cel = {
+    id: "ip_prefix.loose"
+    expression: "this.loose == '' || this.loose.isIpPrefix(false)"
+  };
+  option (buf.validate.message).cel = {
+    id: "ip_prefix.dynamic"
+    expression: "this.dynamic == '' || this.dynamic.isIpPrefix(this.is_strict)"
+  };
+
+  string strict = 1;
+  string loose = 2;
+  string dynamic = 3;
+  bool is_strict = 4;
+}
+
+message BytesContent {
+  option (buf.validate.message).cel = {
+    id: "bytes.contains"
+    expression: "size(this.data) == 0 || this.data.contains(b'ab')"
+  };
+  option (buf.validate.message).cel = {
+    id: "bytes.starts_with"
+    expression: "size(this.data) == 0 || this.data.startsWith(b'ab')"
+  };
+  option (buf.validate.message).cel = {
+    id: "bytes.ends_with"
+    expression: "size(this.data) == 0 || this.data.endsWith(b'ab')"
+  };
+  option (buf.validate.message).cel = {
+    id: "bytes.field_argument"
+    expression: "size(this.data) == 0 || this.data.contains(this.needle)"
+  };
+
+  bytes data = 1;
+  bytes needle = 2;
+}
+
+message GlobalMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.literal"
+    expression: "this.value == '' || matches(this.value, '^[a-z]+$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "matches.dynamic"
+    expression: "this.value == '' || matches(this.value, this.pattern)"
+  };
+
+  string value = 1;
+  string pattern = 2;
+}

@@ -744,6 +744,10 @@ impl<'a> Compiler<'a> {
             {
                 self.str_method(name, target.as_ref().unwrap(), &args[0])
             }
+            // `matches(string, regex)` is the function form of `string.matches(regex)`.
+            "matches" if target.is_none() && args.len() == 2 => {
+                self.str_method(name, &args[0], &args[1])
+            }
             "charAt" if target.is_some() && args.len() == 1 => {
                 self.str_char_at(target.as_ref().unwrap(), &args[0])
             }
@@ -777,6 +781,9 @@ impl<'a> Compiler<'a> {
             "isInf" if target.is_some() && args.is_empty() => {
                 self.float_predicate("is_infinite", target.as_ref().unwrap())
             }
+            "isInf" if target.is_some() && args.len() == 1 => {
+                Self::is_inf_with_sign(target.as_ref().unwrap(), &args[0])
+            }
             "isFinite" if target.is_some() && args.is_empty() => {
                 self.float_predicate("is_finite", target.as_ref().unwrap())
             }
@@ -795,6 +802,9 @@ impl<'a> Compiler<'a> {
             }
             "distinct" if target.is_some() && args.is_empty() => {
                 Self::distinct_call(target.as_ref().unwrap())
+            }
+            "unique" if target.is_some() && args.is_empty() => {
+                Self::unique_call(target.as_ref().unwrap())
             }
             // --- protovalidate string library ---
             "isUuid" | "isHostname" | "isEmail" | "isUri" | "isUriRef"
@@ -1033,6 +1043,13 @@ impl<'a> Compiler<'a> {
         target: &Compiled,
         arg: &Compiled,
     ) -> Result<Compiled, FallbackReason> {
+        if target.ty.is_bytes() && arg.ty.is_bytes() && name != "matches" {
+            return Ok(Compiled {
+                tokens: Self::bytes_search(name, target, arg),
+                ty: CelType::Bool,
+                constant: None,
+            });
+        }
         if !target.ty.is_string() || !arg.ty.is_string() {
             return Err(FallbackReason::new(format!("{name} on non-string")));
         }
@@ -1050,6 +1067,26 @@ impl<'a> Compiler<'a> {
             ty: CelType::Bool,
             constant: None,
         })
+    }
+
+    /// `bytes.startsWith(bytes)`, `bytes.endsWith(bytes)` and `bytes.contains(bytes)`, as the
+    /// protovalidate library defines them. Every byte string contains the empty byte string,
+    /// and `windows(0)` panics, so `contains` checks the empty needle first.
+    fn bytes_search(name: &str, target: &Compiled, arg: &Compiled) -> TokenStream {
+        let haystack = bytes_as_slice(target);
+        let needle = bytes_as_slice(arg);
+        match name {
+            "startsWith" => quote! { (#haystack).starts_with(#needle) },
+            "endsWith" => quote! { (#haystack).ends_with(#needle) },
+            "contains" => quote! {
+                ({
+                    let __needle: &[u8] = #needle;
+                    __needle.is_empty()
+                        || (#haystack).windows(__needle.len()).any(|__window| __window == __needle)
+                })
+            },
+            _ => unreachable!("bytes_search is called for startsWith, endsWith and contains"),
+        }
     }
 
     fn regex_match(
@@ -1915,18 +1952,80 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    fn float_predicate(&self, method: &str, target: &Compiled) -> Result<Compiled, FallbackReason> {
-        let t = target.tokens.clone();
-        let m = format_ident!("{}", method);
-        let coerced = if matches!(target.ty, CelType::Double) {
-            quote! { (#t) }
-        } else if target.ty.is_numeric() {
-            quote! { ((#t) as f64) }
-        } else {
-            return Err(FallbackReason::new(format!("{method} on non-float")));
+    /// `<list>.unique()` — true when no two elements are equal. Element types are the ones that
+    /// the protovalidate library defines: bool, int, uint, double, string and bytes.
+    fn unique_call(target: &Compiled) -> Result<Compiled, FallbackReason> {
+        let CelType::List(elem) = &target.ty else {
+            return Err(FallbackReason::new(format!("unique on {:?}", target.ty)));
         };
+        let repeats = match elem.as_ref() {
+            CelType::Bool
+            | CelType::Int
+            | CelType::UInt
+            | CelType::Str { .. }
+            | CelType::Bytes { .. } => quote! { !__seen.insert(__el) },
+            CelType::Double => double_repeats(&quote! { __el }, &quote! { __seen }),
+            other => {
+                return Err(FallbackReason::new(format!(
+                    "unique element type {other:?}"
+                )));
+            }
+        };
+        let t = target.tokens.clone();
+        Ok(Compiled {
+            tokens: quote! {
+                ({
+                    let mut __seen = ::std::collections::HashSet::new();
+                    !(#t).iter().any(|__el| #repeats)
+                })
+            },
+            ty: CelType::Bool,
+            constant: None,
+        })
+    }
+
+    /// A number as `f64` for the float predicates.
+    fn as_f64(target: &Compiled, what: &str) -> Result<TokenStream, FallbackReason> {
+        let t = target.tokens.clone();
+        if matches!(target.ty, CelType::Double) {
+            Ok(quote! { (#t) })
+        } else if target.ty.is_numeric() {
+            Ok(quote! { ((#t) as f64) })
+        } else {
+            Err(FallbackReason::new(format!("{what} on non-float")))
+        }
+    }
+
+    fn float_predicate(&self, method: &str, target: &Compiled) -> Result<Compiled, FallbackReason> {
+        let m = format_ident!("{}", method);
+        let coerced = Self::as_f64(target, method)?;
         Ok(Compiled {
             tokens: quote! { (#coerced).#m() },
+            ty: CelType::Bool,
+            constant: None,
+        })
+    }
+
+    /// `<double>.isInf(sign)` — a positive sign is true for positive infinity, a negative sign
+    /// for negative infinity, and zero for either.
+    fn is_inf_with_sign(target: &Compiled, sign: &Compiled) -> Result<Compiled, FallbackReason> {
+        if sign.ty != CelType::Int {
+            return Err(FallbackReason::new(format!(
+                "isInf sign type {:?} not int",
+                sign.ty
+            )));
+        }
+        let value = Self::as_f64(target, "isInf")?;
+        let sign = sign.tokens.clone();
+        Ok(Compiled {
+            tokens: quote! {
+                ({
+                    let __value: f64 = #value;
+                    let __sign: i64 = #sign;
+                    __value.is_infinite()
+                        && (__sign == 0 || (__sign > 0) == __value.is_sign_positive())
+                })
+            },
             ty: CelType::Bool,
             constant: None,
         })
@@ -2116,7 +2215,12 @@ impl<'a> Compiler<'a> {
         if dynamic {
             return Ok(self.is_ip_dynamic(name, &s, args));
         }
-        let ver: i64 = match args.first() {
+        // `isIpPrefix(strict)` has no version.
+        let (version_arg, strict_arg) = match args {
+            [strict] if name == "isIpPrefix" && strict.ty == CelType::Bool => (None, Some(strict)),
+            _ => (args.first(), args.get(1)),
+        };
+        let ver: i64 = match version_arg {
             None => 0,
             Some(c) => match &c.constant {
                 Some(ConstValue::Int(n)) => *n,
@@ -2124,7 +2228,7 @@ impl<'a> Compiler<'a> {
                 _ => return Err(FallbackReason::new(format!("{name} non-const ver"))),
             },
         };
-        let strict: Option<bool> = match args.get(1) {
+        let strict: Option<bool> = match strict_arg {
             None => None,
             Some(c) => match &c.constant {
                 Some(ConstValue::Bool(b)) => Some(*b),
@@ -3686,6 +3790,16 @@ impl ConstValue {
     }
 }
 
+/// A `bool` expression that is true when `item` (a reference to a `f32` or `f64`) equals a value
+/// that `seen` (a `HashSet` of bit patterns) holds, and adds it otherwise. It uses CEL numeric
+/// equality: `0.0` equals `-0.0`, and NaN does not equal itself.
+pub(crate) fn double_repeats(item: &TokenStream, seen: &TokenStream) -> TokenStream {
+    quote! {
+        !(#item).is_nan()
+            && !(#seen).insert(if (#item).abs() == 0.0 { 0 } else { (#item).to_bits() })
+    }
+}
+
 fn const_from_rule(rc: &crate::scan::RuleConst) -> ConstValue {
     match rc {
         crate::scan::RuleConst::Bool(b) => ConstValue::Bool(*b),
@@ -4623,6 +4737,7 @@ mod tests {
     //! string contains-checks (we don't pin exact whitespace because
     //! quote! formatting is implementation-detail).
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn oneof_presence_matches_the_selected_variant_for_owned_and_view_messages() {
@@ -6352,6 +6467,39 @@ mod tests {
             CelType::List(Box::new(CelType::Double)),
         );
         assert_eq!(err.kind, FallbackKind::Unsupported);
+    }
+
+    #[rstest]
+    #[case::bool(CelType::Bool)]
+    #[case::int(CelType::Int)]
+    #[case::uint(CelType::UInt)]
+    #[case::double(CelType::Double)]
+    #[case::string(CelType::Str { owned: false })]
+    #[case::bytes(CelType::Bytes { owned: false })]
+    fn list_unique_is_a_bool_for_each_scalar_element(#[case] element: CelType) {
+        let out = compile_with_this("this.unique()", CelType::List(Box::new(element)));
+        assert_eq!(out.ty, CelType::Bool);
+    }
+
+    #[rstest]
+    #[case::list_of_lists(CelType::List(Box::new(CelType::Int)))]
+    #[case::dyn_element(CelType::Dyn)]
+    fn list_unique_of_other_elements_is_unsupported(#[case] element: CelType) {
+        let err = compile_fails("this.unique()", CelType::List(Box::new(element)));
+        assert_eq!(err.kind, FallbackKind::Unsupported);
+    }
+
+    #[rstest]
+    #[case::strict("this.isIpPrefix(true)", "is_ip_prefix")]
+    #[case::not_strict("this.isIpPrefix(false)", "is_ip_with_prefixlen")]
+    fn is_ip_prefix_with_only_strict_picks_the_helper(
+        #[case] expression: &str,
+        #[case] helper: &str,
+    ) {
+        let out = compile_with_this(expression, CelType::Str { owned: false });
+        assert_eq!(out.ty, CelType::Bool);
+        let s = rendered(&out.tokens);
+        assert!(s.contains(helper), "expected {helper}: {s}");
     }
 
     // ====================================================================
