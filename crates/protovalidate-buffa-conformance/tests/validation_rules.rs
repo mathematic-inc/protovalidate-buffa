@@ -2,6 +2,7 @@
 
 use buffa::{HasMessageView, Message};
 use protovalidate_buffa::{Validate, ValidationError};
+use rstest::rstest;
 
 #[allow(
     clippy::all,
@@ -27,8 +28,9 @@ use generated::{
         IgnoredLocale, IgnoredUnsupportedRule, PredefinedPaths, PresenceRules, RequiredValue,
         ZeroValueRules, zero_value_rules::State,
     },
-    validation::string_presence::{
-        __buffa::oneof::oneof_strings::Choice, OneofStrings, OptionalStrings,
+    validation::{
+        regex_patterns::AsciiClasses,
+        string_presence::{__buffa::oneof::oneof_strings::Choice, OneofStrings, OptionalStrings},
     },
 };
 
@@ -295,4 +297,41 @@ fn predefined_rule_paths_preserve_package_and_enclosing_messages() -> Result<(),
         );
     }
     Ok(())
+}
+
+// RE2 reads `\d`, `\w`, `\s` and `\b` as ASCII. A Unicode reading lets a value pass here
+// that fails in every other protovalidate implementation, and the other way round.
+#[rstest]
+#[case::digit_accepts_ascii(|m: &mut AsciiClasses| m.digit = Some("123".into()), &[])]
+#[case::digit_rejects_arabic_indic(|m: &mut AsciiClasses| m.digit = Some("٣".into()), &["string.pattern"])]
+#[case::non_digit_accepts_arabic_indic(|m: &mut AsciiClasses| m.non_digit = Some("٣".into()), &[])]
+#[case::non_digit_rejects_ascii(|m: &mut AsciiClasses| m.non_digit = Some("5".into()), &["string.pattern"])]
+#[case::word_accepts_ascii(|m: &mut AsciiClasses| m.word = Some("ab_1".into()), &[])]
+#[case::word_rejects_accented_letter(|m: &mut AsciiClasses| m.word = Some("é".into()), &["string.pattern"])]
+#[case::non_word_accepts_accented_letter(|m: &mut AsciiClasses| m.non_word = Some("é".into()), &[])]
+#[case::non_word_rejects_ascii(|m: &mut AsciiClasses| m.non_word = Some("a".into()), &["string.pattern"])]
+#[case::space_accepts_form_feed(|m: &mut AsciiClasses| m.space = Some("\u{0c}".into()), &[])]
+#[case::space_rejects_no_break_space(|m: &mut AsciiClasses| m.space = Some("\u{a0}".into()), &["string.pattern"])]
+#[case::space_rejects_vertical_tab(|m: &mut AsciiClasses| m.space = Some("\u{0b}".into()), &["string.pattern"])]
+#[case::non_space_accepts_no_break_space(|m: &mut AsciiClasses| m.non_space = Some("\u{a0}".into()), &[])]
+#[case::non_space_rejects_space(|m: &mut AsciiClasses| m.non_space = Some(" ".into()), &["string.pattern"])]
+#[case::class_accepts_ascii(|m: &mut AsciiClasses| m.in_class = Some("1_2".into()), &[])]
+#[case::class_rejects_arabic_indic(|m: &mut AsciiClasses| m.in_class = Some("٣".into()), &["string.pattern"])]
+#[case::negated_class_accepts_vertical_tab(|m: &mut AsciiClasses| m.negated_class = Some("\u{0b}".into()), &[])]
+#[case::negated_class_rejects_space(|m: &mut AsciiClasses| m.negated_class = Some(" ".into()), &["string.pattern"])]
+#[case::boundary_accepts_after_accented_letter(|m: &mut AsciiClasses| m.boundary = Some("éfoo".into()), &[])]
+#[case::boundary_rejects_after_ascii_letter(|m: &mut AsciiClasses| m.boundary = Some("afoo".into()), &["string.pattern"])]
+#[case::non_boundary_accepts_after_ascii_letter(|m: &mut AsciiClasses| m.non_boundary = Some("afoo".into()), &[])]
+#[case::non_boundary_rejects_after_accented_letter(|m: &mut AsciiClasses| m.non_boundary = Some("éfoo".into()), &["string.pattern"])]
+#[case::bytes_accept_ascii(|m: &mut AsciiClasses| m.bytes_digit = Some(b"123".to_vec()), &[])]
+#[case::bytes_reject_arabic_indic(|m: &mut AsciiClasses| m.bytes_digit = Some("٣".as_bytes().to_vec()), &["bytes.pattern"])]
+#[case::cel_accepts_ascii(|m: &mut AsciiClasses| m.cel_digit = Some("123".into()), &[])]
+#[case::cel_rejects_arabic_indic(|m: &mut AsciiClasses| m.cel_digit = Some("٣".into()), &["cel_digit"])]
+fn perl_classes_and_word_boundaries_are_ascii(
+    #[case] set: fn(&mut AsciiClasses),
+    #[case] expected: &[&str],
+) -> Result<(), buffa::DecodeError> {
+    let mut message = AsciiClasses::default();
+    set(&mut message);
+    assert_owned_and_view(&message, expected)
 }

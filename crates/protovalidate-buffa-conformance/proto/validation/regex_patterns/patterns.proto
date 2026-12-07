@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package validation.regex_patterns;
+
+import "buf/validate/validate.proto";
+
+// RE2 reads `\d`, `\w`, `\s` and `\b` as ASCII.
+message AsciiClasses {
+  optional string digit = 1 [(buf.validate.field).string.pattern = "^\\d+$"];
+  optional string non_digit = 2 [(buf.validate.field).string.pattern = "^\\D$"];
+  optional string word = 3 [(buf.validate.field).string.pattern = "^\\w+$"];
+  optional string non_word = 4 [(buf.validate.field).string.pattern = "^\\W$"];
+  optional string space = 5 [(buf.validate.field).string.pattern = "^\\s$"];
+  optional string non_space = 6 [(buf.validate.field).string.pattern = "^\\S$"];
+  optional string in_class = 7 [(buf.validate.field).string.pattern = "^[\\d_]+$"];
+  optional string negated_class = 8 [(buf.validate.field).string.pattern = "^[^\\s.]$"];
+  optional string boundary = 9 [(buf.validate.field).string.pattern = "\\bfoo"];
+  optional string non_boundary = 10 [(buf.validate.field).string.pattern = "\\Bfoo"];
+  optional bytes bytes_digit = 11 [(buf.validate.field).bytes.pattern = "^\\d+$"];
+  optional string cel_digit = 12 [(buf.validate.field).cel = {
+    id: "cel_digit"
+    message: "must be ASCII digits"
+    expression: "this.matches('^\\\\d+$')"
+  }];
+}

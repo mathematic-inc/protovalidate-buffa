@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -245,7 +245,8 @@ fn emit_variant_arm(
         &site,
         super::value::Presence::Explicit,
         index,
-    )?;
+    )
+    .with_context(|| format!("field {:?}", f.field_name))?;
     if checks.is_empty() {
         return Ok(TokenStream::new());
     }

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use buffa_codegen::generated::compiler::code_generator_response::File;
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -232,7 +232,8 @@ pub(crate) fn escaped_ident(name: &str) -> proc_macro2::Ident {
 /// # Errors
 ///
 /// Returns an error if a map key type is unsupported, if an enum name does not
-/// start uppercase, or if the generated code does not parse.
+/// start uppercase, if a `pattern` rule does not compile, or if the generated
+/// code does not parse.
 pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
     render_with_options(messages, &Options::default())
 }
@@ -258,8 +259,8 @@ pub fn render(messages: &[MessageValidators]) -> Result<Vec<File>> {
 /// # Errors
 ///
 /// Returns an error if [`Options::owned`] and [`Options::views`] are both
-/// `false`, or if [`Options::packaging`] is `true` and [`Options::proto_module`]
-/// is not a Rust path. See also [`render`].
+/// `false`, if [`Options::packaging`] is `true` and [`Options::proto_module`]
+/// is not a Rust path, or if a `pattern` rule does not compile. See also [`render`].
 pub fn render_with_options(messages: &[MessageValidators], opts: &Options) -> Result<Vec<File>> {
     use std::collections::BTreeMap;
 
@@ -523,7 +524,7 @@ struct RenderInputs<'a> {
 fn render_file(msgs: &[&MessageValidators], inputs: &RenderInputs<'_>) -> Result<TokenStream> {
     let impls: Vec<TokenStream> = msgs
         .iter()
-        .map(|m| render_message(m, inputs))
+        .map(|m| render_message(m, inputs).with_context(|| m.proto_name.clone()))
         .collect::<Result<_>>()?;
     Ok(quote! {
         use super::*;
@@ -632,7 +633,8 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
         msg.field_rules
             .iter()
             .map(|f| {
-                let inner = field::emit(f, index, shape)?;
+                let inner = field::emit(f, index, shape)
+                    .with_context(|| format!("field {:?}", f.field_name))?;
                 if !inner.is_empty()
                     && implicit_ignore.contains(f.field_name.as_str())
                     && !matches!(f.ignore, crate::scan::Ignore::Always)

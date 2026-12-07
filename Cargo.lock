@@ -844,6 +844,8 @@ dependencies = [
  "proc-macro2",
  "protovalidate-buffa-protos",
  "quote",
+ "regex",
+ "regex-syntax",
  "rstest",
  "syn 3.0.10",
 ]

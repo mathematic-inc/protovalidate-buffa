@@ -2,11 +2,12 @@
 //! supply its violation location; field positions never select a rule subset.
 
 use super::{escaped_ident, oneof::module_path, rule_site::RuleSite};
+use crate::re2;
 use crate::scan::{
     BoolStandard, BytesStandard, DoubleStandard, EnumStandard, FieldKind, FloatStandard,
     Int32Standard, Int64Standard, StringStandard, Uint32Standard, Uint64Standard,
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -14,7 +15,11 @@ const STR_OUTER: i32 = 14;
 
 // https://github.com/mathematic-inc/protovalidate-buffa/discussions/83
 // All presence forms share the same checks, borrowing their value as &str.
-fn emit_string_value(value: &TokenStream, site: &RuleSite, s: &StringStandard) -> Vec<TokenStream> {
+fn emit_string_value(
+    value: &TokenStream,
+    site: &RuleSite,
+    s: &StringStandard,
+) -> Result<Vec<TokenStream>> {
     let for_key = site.for_key();
     let value_str = quote! { ::core::convert::AsRef::<str>::as_ref(&(#value)) };
     let mut out: Vec<TokenStream> = Vec::new();
@@ -57,6 +62,8 @@ fn emit_string_value(value: &TokenStream, site: &RuleSite, s: &StringStandard) -
 
     if let Some(pat) = &s.pattern {
         let pat_str = pat.as_str();
+        let translated = re2::translate(pat_str)
+            .with_context(|| format!("pattern `{pat_str}` does not compile"))?;
         let cache_ident = format_ident!("RE_PATTERN");
         let field = site.field_path();
         let rule = site.rule("string", STR_OUTER, "pattern", 6, "String");
@@ -65,8 +72,8 @@ fn emit_string_value(value: &TokenStream, site: &RuleSite, s: &StringStandard) -
                 static #cache_ident: ::std::sync::OnceLock<::protovalidate_buffa::regex::Regex> =
                     ::std::sync::OnceLock::new();
                 let re = #cache_ident.get_or_init(|| {
-                    ::protovalidate_buffa::regex::Regex::new(#pat_str)
-                        .expect("pattern regex compiled at code-gen time")
+                    ::protovalidate_buffa::regex::Regex::new(#translated)
+                        .expect("the generator compiled this pattern")
                 });
                 if !re.is_match(#value_str) {
                     violations.push(::protovalidate_buffa::Violation {
@@ -560,7 +567,7 @@ fn emit_string_value(value: &TokenStream, site: &RuleSite, s: &StringStandard) -
         });
     }
 
-    out
+    Ok(out)
 }
 
 // ─── bytes ───────────────────────────────────────────────────────────────────
@@ -569,7 +576,11 @@ fn emit_string_value(value: &TokenStream, site: &RuleSite, s: &StringStandard) -
 /// prefix=5, suffix=6, contains=7, in=8, not_in=9.
 const BYTES_OUTER: i32 = 15;
 
-fn emit_bytes_value(value: &TokenStream, site: &RuleSite, b: &BytesStandard) -> Vec<TokenStream> {
+fn emit_bytes_value(
+    value: &TokenStream,
+    site: &RuleSite,
+    b: &BytesStandard,
+) -> Result<Vec<TokenStream>> {
     let for_key = site.for_key();
     let mut out: Vec<TokenStream> = Vec::new();
     let value_len = quote! { #value.len() };
@@ -722,6 +733,8 @@ fn emit_bytes_value(value: &TokenStream, site: &RuleSite, b: &BytesStandard) -> 
 
     if let Some(pat) = &b.pattern {
         let pat_str = pat.as_str();
+        let translated = re2::translate(pat_str)
+            .with_context(|| format!("pattern `{pat_str}` does not compile"))?;
         let cache_ident = format_ident!("RE_BYTES_PATTERN");
         let field = site.field_path();
         let rule = site.rule("bytes", BYTES_OUTER, "pattern", 4, "String");
@@ -730,8 +743,8 @@ fn emit_bytes_value(value: &TokenStream, site: &RuleSite, b: &BytesStandard) -> 
                 static #cache_ident: ::std::sync::OnceLock<::protovalidate_buffa::regex::Regex> =
                     ::std::sync::OnceLock::new();
                 let re = #cache_ident.get_or_init(|| {
-                    ::protovalidate_buffa::regex::Regex::new(#pat_str)
-                        .expect("pattern regex compiled at code-gen time")
+                    ::protovalidate_buffa::regex::Regex::new(#translated)
+                        .expect("the generator compiled this pattern")
                 });
                 match ::std::str::from_utf8(#value_slice) {
                     Ok(s) => {
@@ -871,7 +884,7 @@ fn emit_bytes_value(value: &TokenStream, site: &RuleSite, b: &BytesStandard) -> 
         });
     }
 
-    out
+    Ok(out)
 }
 
 // ===== Numeric rules =====
@@ -1308,8 +1321,13 @@ pub(super) fn emit_scalar_rules(
         FieldKind::String => std
             .string
             .as_ref()
-            .map(|s| emit_string_value(value, site, s)),
-        FieldKind::Bytes => std.bytes.as_ref().map(|b| emit_bytes_value(value, site, b)),
+            .map(|s| emit_string_value(value, site, s))
+            .transpose()?,
+        FieldKind::Bytes => std
+            .bytes
+            .as_ref()
+            .map(|b| emit_bytes_value(value, site, b))
+            .transpose()?,
         FieldKind::Int32 | FieldKind::Sint32 | FieldKind::Sfixed32 => std
             .int32
             .as_ref()
