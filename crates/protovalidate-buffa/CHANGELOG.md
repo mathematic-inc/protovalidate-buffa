@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.8.0...v0.9.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **codegen:** a `pattern` that does not compile now fails generation instead of panicking at run time. A value with non-ASCII digits, spaces or word characters can now fail a pattern that read them as Unicode before. The generated code needs `regex` 1.10 or later.
+
+### Bug Fixes
+
+* **codegen:** Compile patterns in the generator and read Perl classes as ASCII ([#143](https://github.com/mathematic-inc/protovalidate-buffa/issues/143)) ([4aff7e7](https://github.com/mathematic-inc/protovalidate-buffa/commit/4aff7e72e85abda6535a3cd4be8012db512fdef6))
+
 ## [0.8.0](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.7.4...v0.8.0) (2026-11-17)
 
 
