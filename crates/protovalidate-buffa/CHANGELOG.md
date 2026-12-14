@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.9.0...v0.9.1) (2026-12-14)
+
+
+### Performance Improvements
+
+* **cel:** Look up time zone names with tzdb::normalize_name ([#151](https://github.com/mathematic-inc/protovalidate-buffa/issues/151)) ([039e984](https://github.com/mathematic-inc/protovalidate-buffa/commit/039e984f6a6d81c27d24536be08d1716576a9dd8))
+
 ## [0.9.0](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.8.0...v0.9.0) (2026-12-07)
 
 
