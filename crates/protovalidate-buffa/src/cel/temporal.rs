@@ -488,8 +488,8 @@ pub fn in_time_zone(t: Timestamp, tz: &str) -> Option<Timestamp> {
     } else if tz.is_empty() {
         0
     } else {
-        // tzdb lookup is case-insensitive; preserve CEL's exact IANA spelling.
-        if !tzdb::TZ_NAMES.contains(&tz) {
+        // CEL requires exact IANA names, but tzdb ignores case.
+        if tzdb::normalize_name(tz)? != tz {
             return None;
         }
         tzdb::tz_by_name(tz)?

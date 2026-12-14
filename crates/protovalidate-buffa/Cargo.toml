@@ -31,7 +31,7 @@ protovalidate-buffa-macros = { path = "../protovalidate-buffa-macros", version =
 protovalidate-buffa-protos = { path = "../protovalidate-buffa-protos", version = "0.7.2", optional = true }
 regex = "1.10.0"
 time = { version = "0.3.54", default-features = false, features = ["large-dates", "parsing", "std"] }
-tzdb = { version = ">=0.4.10, <0.8", default-features = false, optional = true }
+tzdb = { version = "0.7.4", default-features = false, optional = true }
 ulid = ">=0.3.0, <4"
 uuid = "1.26.1"
 
