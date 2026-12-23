@@ -130,6 +130,10 @@ rules] is implemented. That is what the 2872 / 2872 conformance number above
 measures. See the upstream docs for semantics; this repo does not maintain a
 parallel list.
 
+Use fixed text for the pattern of a `matches()` call where you can. Fixed text is
+compiled one time. A pattern from the message is compiled each time the rule runs,
+and for each item if it uses an iteration variable.
+
 ## Quick start
 
 For the proto-annotation side (which rules exist, how to combine them, CEL syntax),
@@ -354,7 +358,8 @@ for field semantics.
 
 A list over `max_items` or a map over `max_pairs` gets one violation for its size,
 and no other rule of the field or of its items runs. `validate` lists at most 100
-violations of a message.
+violations of a message. A violation path holds at most the first 1024 bytes of
+a `string` map key, cut at a character boundary.
 
 ### Connect and gRPC errors
 
@@ -418,7 +423,7 @@ These are library defaults, not requirements of Connect or gRPC:
   those separately. The same detail budget applies to Connect for consistency.
 
 Enable `protos` to call `ValidationError::to_proto()` for a diagnostic copy with
-no byte limit, preserving violation messages and map keys. Empty rule IDs/messages
+no further byte limit, preserving violation messages and map keys. Empty rule IDs/messages
 and empty paths become absent fields, and `for_key` is present only when true;
 unavailable field identity is never invented. Compile/evaluation diagnostics stay
 on `ValidationError`, since the canonical detail schema has no slots for them.

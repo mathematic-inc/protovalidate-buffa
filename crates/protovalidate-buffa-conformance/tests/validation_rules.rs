@@ -1,7 +1,7 @@
 //! Standard, CEL and predefined rules on generated messages and their views.
 
 use buffa::{HasMessageView, Message};
-use protovalidate_buffa::{Validate, ValidationError};
+use protovalidate_buffa::{Subscript, Validate, ValidationError};
 use rstest::rstest;
 
 #[allow(
@@ -29,6 +29,7 @@ use generated::{
         ZeroValueRules, zero_value_rules::State,
     },
     validation::{
+        cel_functions::{Labeled, LabeledMaps},
         regex_patterns::AsciiClasses,
         string_presence::{__buffa::oneof::oneof_strings::Choice, OneofStrings, OptionalStrings},
         violation_limits::{Pair, Quotients, SizeLimits},
@@ -372,6 +373,46 @@ fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
         ..Default::default()
     };
     assert_owned_and_view(&message, expected)
+}
+
+#[test]
+fn a_path_holds_a_bounded_prefix_of_a_string_map_key() -> Result<(), buffa::DecodeError> {
+    let key = format!("k{}", "\u{e9}".repeat(512));
+    let message = SizeLimits {
+        entries: std::iter::once((key.clone(), "x".to_string())).collect(),
+        ..Default::default()
+    };
+    let bytes = message.encode_to_vec();
+    let view = SizeLimits::decode_view(&bytes)?;
+
+    for result in [message.validate(), view.validate()] {
+        let violations = result.expect_err("the value is too short").violations;
+        let subscript = violations[0].field.elements[0].subscript.as_ref();
+        assert!(
+            matches!(subscript, Some(Subscript::StringKey(held)) if held == &key[..1023]),
+            "{subscript:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rules_read_the_maps_of_messages_in_lists() -> Result<(), buffa::DecodeError> {
+    let unlabeled = Labeled::default();
+    let message = LabeledMaps {
+        named: std::iter::once(("n".to_string(), unlabeled.clone())).collect(),
+        one: unlabeled.clone().into(),
+        list: vec![unlabeled],
+        ..Default::default()
+    };
+    assert_owned_and_view(
+        &message,
+        &[
+            "labels.filtered_map",
+            "labels.filtered_list",
+            "labels.listed",
+        ],
+    )
 }
 
 const BAD: i32 = 20;

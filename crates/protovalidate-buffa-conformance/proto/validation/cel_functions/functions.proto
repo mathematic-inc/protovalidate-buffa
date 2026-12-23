@@ -126,6 +126,58 @@ message BytesContent {
   bytes needle = 2;
 }
 
+message EachMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.each"
+    expression: "this.values.all(value, value.matches(this.pattern))"
+  };
+
+  repeated string values = 1;
+  string pattern = 2;
+}
+
+message OwnMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.own"
+    expression: "this.values.all(value, value.matches(value))"
+  };
+
+  repeated string values = 1;
+}
+
+message FirstPatternMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.first_pattern"
+    expression: "this.values.exists(value, value.matches(this.patterns[0]))"
+  };
+
+  repeated string values = 1;
+  repeated string patterns = 2;
+}
+
+message Labeled {
+  map<string, string> labels = 1;
+}
+
+message LabeledMaps {
+  option (buf.validate.message).cel = {
+    id: "labels.filtered_map"
+    expression: "this.named.filter(name, node, name != '').all(node, 'a' in node.labels)"
+  };
+  option (buf.validate.message).cel = {
+    id: "labels.filtered_list"
+    expression: "this.list.filter(node, true).all(node, 'a' in node.labels)"
+  };
+  option (buf.validate.message).cel = {
+    id: "labels.listed"
+    expression: "[this.one].all(node, 'a' in node.labels)"
+  };
+
+  map<string, Labeled> named = 1;
+  Labeled one = 2;
+  repeated Labeled list = 3;
+}
+
 message GlobalMatches {
   option (buf.validate.message).cel = {
     id: "matches.literal"

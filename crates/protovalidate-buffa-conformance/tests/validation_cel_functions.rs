@@ -25,7 +25,8 @@ mod generated {
 }
 
 use generated::validation::cel_functions::{
-    BytesContent, Entry, GlobalMatches, InfiniteDouble, IpPrefixes, UniqueEntries, UniqueScalars,
+    BytesContent, Entry, FirstPatternMatches, GlobalMatches, InfiniteDouble, IpPrefixes,
+    UniqueEntries, UniqueScalars,
 };
 
 /// The rule ids that `$message` fails, in owned and view form. The two forms must agree.
@@ -237,5 +238,19 @@ fn global_matches_takes_the_string_first(
         ..Default::default()
     };
     assert_eq!(failed_rules!(GlobalMatches, message), expected);
+    Ok(())
+}
+
+#[test]
+fn a_missing_pattern_is_a_runtime_error_for_each_item() -> Result<(), buffa::DecodeError> {
+    let message = FirstPatternMatches {
+        values: vec!["a".to_owned(), "b".to_owned()],
+        ..Default::default()
+    };
+    let bytes = message.encode_to_vec();
+    let view = FirstPatternMatches::decode_view(&bytes)?;
+    for result in [message.validate(), view.validate()] {
+        assert!(result.is_err_and(|error| error.runtime_error.is_some()));
+    }
     Ok(())
 }

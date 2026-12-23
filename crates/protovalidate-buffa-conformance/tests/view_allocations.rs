@@ -151,6 +151,44 @@ fn valid_borrowed_map_validation_is_allocation_free() {
 }
 
 #[test]
+fn a_pattern_from_the_message_is_compiled_once_for_all_items() {
+    use generated::validation::cel_functions::{__buffa::view::EachMatchesView, EachMatches};
+
+    let allocations_for = |values: usize| {
+        let mut bytes = Vec::new();
+        EachMatches {
+            values: vec!["a".to_owned(); values],
+            pattern: "^a$".to_owned(),
+            ..Default::default()
+        }
+        .encode(&mut bytes);
+        let view = EachMatchesView::decode_view(&bytes).expect("decode matches view");
+        let (result, allocations) = allocations_during(|| view.validate());
+        assert!(result.is_ok());
+        allocations
+    };
+
+    // A compile of the pattern allocates far more than a match.
+    let one = allocations_for(1);
+    assert!(allocations_for(8) < 2 * one);
+}
+
+#[test]
+fn a_pattern_from_each_item_is_compiled_for_that_item() {
+    use generated::validation::cel_functions::{__buffa::view::OwnMatchesView, OwnMatches};
+
+    let mut bytes = Vec::new();
+    OwnMatches {
+        values: vec!["a".to_owned(), "b".to_owned()],
+        ..Default::default()
+    }
+    .encode(&mut bytes);
+    let view = OwnMatchesView::decode_view(&bytes).expect("decode matches view");
+
+    assert!(view.validate().is_ok());
+}
+
+#[test]
 fn duplicate_borrowed_values_fail_unique_validation() {
     use generated::buf::validate::conformance::cases::{
         __buffa::view::RepeatedUniqueView, RepeatedUnique,

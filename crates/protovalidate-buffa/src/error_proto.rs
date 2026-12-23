@@ -12,9 +12,9 @@ impl ValidationError {
     /// Copies all violations into the canonical `buf.validate.Violations` type.
     ///
     /// Requires `protos`. Preserves messages, map keys, indexes, schema paths,
-    /// and rule IDs without a size limit. Empty paths, rule IDs and messages are
-    /// absent; `for_key` is present only when true. Compilation and evaluation
-    /// diagnostics remain on `self`: the schema has no fields for them.
+    /// and rule IDs with no further size limit. Empty paths, rule IDs and
+    /// messages are absent; `for_key` is present only when true. Compilation and
+    /// evaluation diagnostics remain on `self`: the schema has no fields for them.
     ///
     /// This diagnostic representation can contain rejected data. For public RPC
     /// request errors, use `into_connect_error` (requires `connect`), which
