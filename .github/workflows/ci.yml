@@ -112,11 +112,12 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Check every other job passed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+      - name: Check every other job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          echo "::error::A job failed or was cancelled."
-          exit 1
+          jq -r 'to_entries[] | "\(.key): \(.value.result | @json)"' <<< "$NEEDS"
+          if ! jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::A job did not succeed."
+            exit 1
+          fi
