@@ -1,4 +1,4 @@
-//! The plugin emits owned and view validators for a nested message.
+//! The owned and view validators that the plugin emits.
 
 mod support;
 

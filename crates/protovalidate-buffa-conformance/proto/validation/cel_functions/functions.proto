@@ -145,11 +145,20 @@ message OwnMatches {
   repeated string values = 1;
 }
 
+message FirstPatternMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.first_pattern"
+    expression: "this.values.exists(value, value.matches(this.patterns[0]))"
+  };
+
+  repeated string values = 1;
+  repeated string patterns = 2;
+}
+
 message Labeled {
   map<string, string> labels = 1;
 }
 
-// Rules that read the map of a message that a list or a filtered map holds.
 message LabeledMaps {
   option (buf.validate.message).cel = {
     id: "labels.filtered_map"

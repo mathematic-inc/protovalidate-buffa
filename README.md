@@ -130,8 +130,9 @@ rules] is implemented. That is what the 2872 / 2872 conformance number above
 measures. See the upstream docs for semantics; this repo does not maintain a
 parallel list.
 
-Use fixed text for the pattern of a `matches()` call where you can. A pattern
-from the message is compiled when the rule runs.
+Use fixed text for the pattern of a `matches()` call where you can. Fixed text is
+compiled one time. A pattern from the message is compiled each time the rule runs,
+and for each item if it uses an iteration variable.
 
 ## Quick start
 
@@ -422,11 +423,10 @@ These are library defaults, not requirements of Connect or gRPC:
   those separately. The same detail budget applies to Connect for consistency.
 
 Enable `protos` to call `ValidationError::to_proto()` for a diagnostic copy with
-no byte limit, preserving violation messages and the map keys of their paths.
-Empty rule IDs/messages and empty paths become absent fields, and `for_key` is
-present only when true; unavailable field identity is never invented.
-Compile/evaluation diagnostics stay on `ValidationError`, since the canonical
-detail schema has no slots for them.
+no further byte limit, preserving violation messages and map keys. Empty rule IDs/messages
+and empty paths become absent fields, and `for_key` is present only when true;
+unavailable field identity is never invented. Compile/evaluation diagnostics stay
+on `ValidationError`, since the canonical detail schema has no slots for them.
 This diagnostic copy and the error source may contain rejected data. Applications
 that deliberately choose a different public policy can prepare the generated
 message themselves and attach it with `ErrorDetail::from_message`.

@@ -357,7 +357,7 @@ enum HasInfo {
     Unknown,
 }
 
-/// Top-level compiler.
+/// Compiles one CEL expression.
 #[derive(Default)]
 pub struct Compiler<'a> {
     bindings: BTreeMap<String, Binding>,
@@ -371,7 +371,6 @@ pub struct Compiler<'a> {
     /// How many operations that can raise a CEL runtime error the emitted
     /// code contains. See [`Compiler::raises_runtime_errors`].
     runtime_error_sites: usize,
-    /// How many `matches()` calls of the emitted code keep their `Regex`.
     kept_patterns: usize,
 }
 
@@ -456,7 +455,6 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// Declare around `tokens` a cell for each `Regex` that they keep.
     fn declare_kept_patterns(&self, tokens: TokenStream) -> TokenStream {
         if self.kept_patterns == 0 {
             return tokens;
@@ -1117,16 +1115,9 @@ impl<'a> Compiler<'a> {
         target_str: &TokenStream,
         pattern: &Compiled,
     ) -> Result<TokenStream, FallbackReason> {
-        // Literal pattern: compile it here, so that a pattern that does not
-        // compile is a CEL runtime error, and cache the `Regex` in a
-        // `OnceLock`. Dynamic pattern: compile at run time, with Unicode Perl
-        // classes, once for all iterations if no comprehension variable is in
-        // the pattern. The dynamic path returns `false` on an invalid pattern
-        // instead of raising — CEL's `matches()` raises a runtime error on
-        // an unparseable regex, but emitting one here would require a
-        // violation-construction site the inner expression doesn't have;
-        // false is the safe under-approximation (the resulting rule will
-        // simply not match).
+        // A literal pattern compiles here, so that an invalid one is a CEL
+        // runtime error. An invalid pattern from the message gives `false`,
+        // where CEL raises an error.
         if let Some(ConstValue::Str(p)) = &pattern.constant {
             let pat = re2::translate(p).map_err(|error| {
                 FallbackReason::runtime_error(format!("matches(): pattern `{p}`: {error:#}"))
@@ -1146,18 +1137,32 @@ impl<'a> Compiler<'a> {
             )));
         }
         let pat_str = string_as_str(pattern);
-        if pat_str.to_string().contains("__cel_iter_") {
+        let iterates = self
+            .bindings
+            .values()
+            .any(|binding| uses_iteration_variable(&binding.rust_expr));
+        if !iterates || uses_iteration_variable(&pat_str) {
             return Ok(quote! {
                 (::protovalidate_buffa::regex::Regex::new(#pat_str).map(|__re| __re.is_match(#target_str)).unwrap_or(false))
             });
         }
         let cell = kept_pattern_ident(self.kept_patterns);
         self.kept_patterns += 1;
-        Ok(quote! {
-            (#cell
-                .get_or_init(|| ::protovalidate_buffa::regex::Regex::new(#pat_str).ok())
-                .as_ref()
-                .is_some_and(|__re| __re.is_match(#target_str)))
+        let matches = |text: &TokenStream| {
+            quote! {
+                #cell
+                    .get_or_init(|| ::protovalidate_buffa::regex::Regex::new(#text).ok())
+                    .as_ref()
+                    .is_some_and(|__re| __re.is_match(#target_str))
+            }
+        };
+        // Each item raises the error of a pattern that has one, so its text is read for each item.
+        Ok(if pat_str.to_string().contains("__cel_error") {
+            let matches = matches(&quote! { __cel_pattern });
+            quote! { (match #pat_str { __cel_pattern => #matches }) }
+        } else {
+            let matches = matches(&pat_str);
+            quote! { (#matches) }
         })
     }
 
@@ -2855,11 +2860,11 @@ impl<'a> Compiler<'a> {
                         CelType::Double,
                     ),
                     CelType::Bool => (quote! { #lookup.copied() }, CelType::Bool),
-                    // A projection's list holds references to its messages.
+                    // The list of a projection or a filter holds references to its messages.
                     CelType::Message(schema) => {
-                        let kept = referent(&quote! { __v });
+                        let message = referent(&quote! { __v });
                         (
-                            quote! { #lookup.map(|__v| #kept) },
+                            quote! { #lookup.map(|__v| #message) },
                             CelType::Message(schema.clone()),
                         )
                     }
@@ -3484,9 +3489,8 @@ impl<'a> Compiler<'a> {
                     let pred_t = pred.tokens;
                     // Filter over a map yields a list of *values* matching
                     // the predicate, per cel-go's comprehension v2.
-                    // For Str/Bytes elements push the reference so the
-                    // resulting list doesn't clone potentially-large
-                    // payloads. For Copy scalars duplicate the value.
+                    // Push a reference to a string, bytes or message element,
+                    // and a copy of a scalar.
                     let (push_v, out_elem_ty) = match &elem_ty {
                         CelType::Str { .. } => (
                             quote! { __cel_out.push(#var_ident2); },
@@ -3497,8 +3501,8 @@ impl<'a> Compiler<'a> {
                             CelType::Bytes { owned: false },
                         ),
                         ty if is_message(ty) => {
-                            let kept = referent(&quote! { #var_ident2 });
-                            (quote! { __cel_out.push(#kept); }, elem_ty.clone())
+                            let message = referent(&quote! { #var_ident2 });
+                            (quote! { __cel_out.push(#message); }, elem_ty.clone())
                         }
                         _ => (
                             quote! { __cel_out.push((*#var_ident2).clone()); },
@@ -3714,8 +3718,8 @@ impl<'a> Compiler<'a> {
                 let iter_t = range_iter_tokens.clone();
                 let out_ty = (*elem_ty).clone();
                 let keep = if is_message(&out_ty) {
-                    let kept = referent(&quote! { __cel_kept });
-                    quote! { map(|__cel_kept| #kept) }
+                    let message = referent(&quote! { __v });
+                    quote! { map(|__v| #message) }
                 } else {
                     quote! { cloned() }
                 };
@@ -4333,8 +4337,8 @@ const fn is_message(ty: &CelType) -> bool {
     matches!(ty, CelType::Message(_) | CelType::MessageRef(_))
 }
 
-/// The message that `value` refers to. A list of messages holds these, so that the maps of its
-/// messages are those of the validated message, which `__pv_maps` outlives.
+/// The message that `value` refers to. A list holds this reference, not a clone, because each
+/// map that `__pv_maps` indexes must outlive it.
 fn referent(value: &TokenStream) -> TokenStream {
     quote! {
         {
@@ -4344,7 +4348,10 @@ fn referent(value: &TokenStream) -> TokenStream {
     }
 }
 
-/// The local that keeps the `Regex` of the `number`th such `matches()` call.
+fn uses_iteration_variable(tokens: &TokenStream) -> bool {
+    tokens.to_string().contains("__cel_iter_")
+}
+
 fn kept_pattern_ident(number: usize) -> proc_macro2::Ident {
     format_ident!("__cel_pattern_{number}")
 }

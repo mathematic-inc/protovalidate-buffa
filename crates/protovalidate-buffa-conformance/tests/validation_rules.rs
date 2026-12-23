@@ -377,7 +377,6 @@ fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
 
 #[test]
 fn a_path_holds_a_bounded_prefix_of_a_string_map_key() -> Result<(), buffa::DecodeError> {
-    // Two-byte characters after one byte, so that byte 1024 is inside a character.
     let key = format!("k{}", "\u{e9}".repeat(512));
     let message = SizeLimits {
         entries: std::iter::once((key.clone(), "x".to_string())).collect(),

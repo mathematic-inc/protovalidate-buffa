@@ -113,8 +113,8 @@ pub enum Subscript {
     IntKey(i64),
     /// Key of a map with unsigned integer keys.
     UintKey(u64),
-    /// Key of a map with `string` keys. A generated validator holds at most
-    /// 1024 bytes of it.
+    /// Key of a map with `string` keys. A path from a generated validator holds
+    /// at most the first 1024 bytes of the key.
     StringKey(Cow<'static, str>),
 }
 

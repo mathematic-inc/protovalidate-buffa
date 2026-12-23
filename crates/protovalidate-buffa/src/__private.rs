@@ -19,7 +19,6 @@ pub const MAX_VIOLATIONS: usize = 100;
 /// The most bytes of a `string` map key that a violation path holds.
 const MAX_PATH_KEY_BYTES: usize = 1024;
 
-/// A map view with more entries than this gets an index of its keys. A smaller one is scanned.
 const MAX_SCANNED_ENTRIES: usize = 32;
 
 /// The path subscript of a `string` map key: the key, cut at a character boundary so that it
@@ -62,17 +61,14 @@ pub fn validation_result(mut violations: Vec<Violation>) -> Result<(), Validatio
     })
 }
 
-/// The last entry of each key of one map view.
 #[derive(Debug)]
 struct KeyIndex {
     hasher: RandomState,
-    /// The position of the last entry of each key.
     last: HashTable<u32>,
-    /// By position, whether a later entry has the same key.
     replaced: Vec<bool>,
 }
 
-// The functions of the index are not inlined, so that the reads of a small map stay small.
+// Not inlined, so that they add no code to a read of a small map.
 impl KeyIndex {
     #[inline(never)]
     fn new<K: Eq + Hash, V>(entries: &[(K, V)]) -> Self {
@@ -147,7 +143,7 @@ impl<'view> MapIndexes<'view> {
 /// Buffa's [`buffa::MapView`] retains duplicate wire entries. Validation must
 /// instead observe protobuf map semantics, where only the last value for each
 /// key exists. The adapter borrows the keys and the values. For a map of more
-/// than 32 entries, it makes an index of the keys.
+/// than 32 entries, it uses an index of the keys.
 #[derive(Debug)]
 pub struct CanonicalMap<'view, 'buffer, K, V> {
     view: &'view buffa::MapView<'buffer, K, V>,
@@ -162,6 +158,7 @@ where
     ///
     /// [`Self::len`], [`Self::keys`] and [`Self::iter`] make the index. Before
     /// that, [`Self::get`] and [`Self::contains_key`] scan the entries.
+    /// Validators from plugin versions up to 0.13.1 call this.
     #[must_use]
     pub const fn from_view(view: &'view buffa::MapView<'buffer, K, V>) -> Self {
         Self {
@@ -187,7 +184,6 @@ where
         self.view.iter().as_slice()
     }
 
-    /// The index of a map that is too large to scan.
     fn index(&self) -> Option<&Rc<KeyIndex>>
     where
         K: Eq + Hash,
@@ -296,7 +292,6 @@ mod tests {
 
     use super::{CanonicalMap, MapIndexes};
 
-    /// A map key that counts how often it is compared.
     struct Key<'count>(u32, &'count Cell<usize>);
 
     impl PartialEq for Key<'_> {
@@ -318,7 +313,6 @@ mod tests {
     fn all_reads_of_a_large_map_view_use_one_index() {
         let comparisons = Cell::new(0);
         let key = |number| Key(number, &comparisons);
-        // Each key has two entries, and the second one counts.
         let view = buffa::MapView::new(
             (0..80)
                 .map(|position| (key(position % 40), position / 40))

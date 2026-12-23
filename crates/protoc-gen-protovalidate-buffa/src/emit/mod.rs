@@ -694,7 +694,6 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
             #( #cel_calls )*
             ::protovalidate_buffa::__private::validation_result(violations)
         };
-        // All the reads of one map view in a `validate` call share its index.
         let map_indexes = body.to_string().contains("__pv_maps").then(|| {
             quote! {
                 let __pv_maps = ::protovalidate_buffa::__private::MapIndexes::default();
