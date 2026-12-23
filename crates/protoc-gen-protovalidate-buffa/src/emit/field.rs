@@ -55,7 +55,6 @@ pub(super) fn emit(
         None
     };
 
-    // The checks of the CEL and predefined rules on a whole collection.
     let collection_custom = |ty| {
         super::value::emit_custom(
             &field.field_type,

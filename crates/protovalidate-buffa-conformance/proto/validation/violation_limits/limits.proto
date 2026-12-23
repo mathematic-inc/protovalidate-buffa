@@ -4,7 +4,6 @@ package validation.violation_limits;
 
 import "buf/validate/validate.proto";
 
-// The value "x" breaks each rule that visits the items, the keys or the values.
 message SizeLimits {
   repeated string items = 1 [(buf.validate.field) = {
     repeated: {
@@ -36,8 +35,6 @@ message SizeLimits {
   }];
 }
 
-// A value over 10 breaks each rule here and in Pair. The value 0 makes each rule
-// here raise a runtime error.
 message Quotients {
   repeated int32 first = 1 [(buf.validate.field).repeated.items.cel = {
     id: "first.cel"

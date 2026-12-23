@@ -100,6 +100,9 @@ placement, map and view types), so the plugin and your `buffa-build` output must
 agree on the buffa minor version. buffa is pre-1.0 and treats **minor bumps as
 breaking**, so upgrading buffa generally means upgrading this crate in lockstep.
 
+Generated validators call the runtime crate, so update the plugin and
+`protovalidate-buffa` together, then regenerate the validators.
+
 The `connect` feature links `connectrpc`, which itself depends on buffa `^0.9.1`.
 The buffa version here must stay in step with connectrpc's. Otherwise, two
 incompatible buffa versions get linked and the default `connect` feature breaks
@@ -349,8 +352,9 @@ Match on the typed fields rather than stringly-typed rule-id prefixes. `Violatio
 and `FieldPath` mirror the [upstream proto shape]; see those message definitions
 for field semantics.
 
-A list over `max_items` or a map over `max_pairs` gets one violation for its size
-and no check of its items. `validate` lists at most 100 violations of a message.
+A list over `max_items` or a map over `max_pairs` gets one violation for its size,
+and no other rule of the field or of its items runs. `validate` lists at most 100
+violations of a message.
 
 ### Connect and gRPC errors
 
@@ -405,9 +409,8 @@ These are library defaults, not requirements of Connect or gRPC:
   subsequent violations are omitted. IDs and names are never shortened. If
   none fit, no detail is attached. The status stays `invalid_argument`; the
   message becomes `request validation failed (violation details truncated)`.
-  Otherwise, the message is `request validation failed`, also when `validate`
-  found more violations than it lists. The schema has no truncation flag, so
-  clients must always treat details as potentially partial.
+  Otherwise, the message is `request validation failed`. The schema has no
+  truncation flag, so clients must always treat details as potentially partial.
 - [gRPC metadata limits] commonly start at 8 KiB. A 4-KiB payload expands to at
   most 5464 base64 bytes before accounting for `Status`, `Any`, type names,
   and header overhead. This provides headroom, **not a guarantee** that a whole

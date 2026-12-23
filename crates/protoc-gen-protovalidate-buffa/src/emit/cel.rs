@@ -337,10 +337,8 @@ pub(crate) fn schemas_for(
 
 /// Emit a `__cel_runtime_error__` violation marker.
 ///
-/// Matches the shape the runtime previously produced for CEL runtime
-/// errors. The enclosing `validate()` method lifts these into the
-/// `runtime_error` slot of `ValidationError`. `rule_id` is included in
-/// the message for diagnosability.
+/// `validation_result` in the runtime crate moves the first marker into
+/// `ValidationError::runtime_error`. The message names the rule.
 pub(crate) fn emit_runtime_error_violation(rule_id: &str, reason: &str) -> TokenStream {
     let msg = format!("cel runtime error in rule {rule_id:?}: {reason}");
     quote! {

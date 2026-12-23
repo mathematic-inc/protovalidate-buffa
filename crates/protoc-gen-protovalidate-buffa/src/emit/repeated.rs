@@ -103,8 +103,6 @@ fn map_rule_path_ty(inner: &str, inner_num: i32, ty: &str) -> TokenStream {
     }
 }
 
-/// Puts the rules that visit a collection in the `else` branch of the check of
-/// its largest size.
 fn skip_when_over_max(
     size_check: Option<&TokenStream>,
     visiting_rules: &[TokenStream],
@@ -116,7 +114,8 @@ fn skip_when_over_max(
     }
 }
 
-/// Starts the body of a loop over a collection.
+/// Only items stop at the limit. The other rules still run, because one that
+/// cannot run replaces the list.
 fn stop_at_max_violations() -> TokenStream {
     quote! {
         if violations.len() >= ::protovalidate_buffa::__private::MAX_VIOLATIONS {
@@ -135,9 +134,6 @@ fn stop_at_max_violations() -> TokenStream {
 /// - Standard and custom rules from `items` for every supported value type.
 /// - Per-element message recursion (for message-typed elements).
 /// - `custom`: the checks of the field's own CEL and predefined rules.
-///
-/// A list over `max_items` gets only the length checks. The loop over the
-/// elements stops when the message has `MAX_VIOLATIONS` violations.
 ///
 /// # Errors
 ///
@@ -256,9 +252,6 @@ pub(super) fn emit_repeated(
 /// - Per-key scalar rule application (`keys`).
 /// - Per-value scalar rule application (`values`).
 /// - `custom`: the checks of the field's own CEL and predefined rules.
-///
-/// A map over `max_pairs` gets only the size checks. The loop over the pairs
-/// stops when the message has `MAX_VIOLATIONS` violations.
 ///
 /// # Errors
 ///

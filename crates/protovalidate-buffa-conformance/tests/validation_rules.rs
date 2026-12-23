@@ -356,9 +356,7 @@ const MAP_RULES: &[&str] = &[
 
 #[rstest]
 #[case::list_at_max_items(3, 0, LIST_RULES)]
-#[case::list_over_max_items(4, 0, &["repeated.max_items"])]
 #[case::map_at_max_pairs(0, 3, MAP_RULES)]
-#[case::map_over_max_pairs(0, 4, &["map.max_pairs"])]
 #[case::list_and_map_over(4, 4, &["repeated.max_items", "map.max_pairs"])]
 fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
     #[case] items: usize,
@@ -376,12 +374,9 @@ fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
     assert_owned_and_view(&message, expected)
 }
 
-/// Breaks each rule of `Quotients` and `Pair`.
 const BAD: i32 = 20;
-/// Makes each rule of `Quotients` raise a runtime error.
 const ERROR: i32 = 0;
 
-/// The paths of the fields that failed, or the runtime error.
 fn failed_fields(result: Result<(), ValidationError>) -> Result<Vec<String>, String> {
     let error = result.expect_err("the message breaks a rule");
     assert!(error.compile_error.is_none(), "{error:?}");

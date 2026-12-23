@@ -75,11 +75,11 @@ pub use regex;
 /// A message type that has protovalidate rules.
 pub trait Validate {
     /// Runs the rules attached to this message (and any nested messages),
-    /// collecting violations rather than short-circuiting on the first.
+    /// collecting up to 100 violations rather than short-circuiting on the
+    /// first.
     ///
-    /// A list or a map over its largest size gets one violation for its size and
-    /// no check of its items. [`ValidationError`] tells how many violations the
-    /// result can list.
+    /// A list over `max_items` or a map over `max_pairs` gets one violation for
+    /// its size, and no other rule of the field or of its items runs.
     ///
     /// # Errors
     ///

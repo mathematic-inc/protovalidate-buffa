@@ -1,6 +1,6 @@
 //! Implementation details shared with generated validators.
 
-use std::borrow::Borrow;
+use std::{borrow::Borrow, collections::HashSet, hash::Hash};
 
 use crate::{ValidationError, Violation};
 
@@ -36,12 +36,12 @@ pub fn validation_result(mut violations: Vec<Violation>) -> Result<(), Validatio
     })
 }
 
-/// A zero-allocation, last-write-wins adapter over a protobuf map view.
+/// A last-write-wins adapter over a protobuf map view.
 ///
 /// Buffa's [`buffa::MapView`] retains duplicate wire entries. Validation must
 /// instead observe protobuf map semantics, where only the last value for each
-/// key exists. Buffa's unique iterator provides that behavior without copying
-/// keys or values, at O(n²) worst-case cost.
+/// key exists. The adapter borrows the keys and the values. It allocates only
+/// in [`Self::len`], for the set that counts the keys of a larger map.
 #[derive(Debug)]
 pub struct CanonicalMap<'view, 'buffer, K, V> {
     view: &'view buffa::MapView<'buffer, K, V>,
@@ -59,8 +59,15 @@ where
 
     /// Return the number of distinct keys.
     #[must_use]
-    pub fn len(&self) -> usize {
-        self.view.len_unique()
+    pub fn len(&self) -> usize
+    where
+        K: Eq + Hash,
+    {
+        if self.view.len() <= 32 {
+            self.view.len_unique()
+        } else {
+            self.view.keys().collect::<HashSet<_>>().len()
+        }
     }
 
     /// Return whether the canonical map contains no entries.
