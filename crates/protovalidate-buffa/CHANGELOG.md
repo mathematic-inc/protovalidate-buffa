@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.3](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.9.2...v0.9.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **codegen:** Index large map views, bound path keys and reuse patterns ([#163](https://github.com/mathematic-inc/protovalidate-buffa/issues/163)) ([fb6e41f](https://github.com/mathematic-inc/protovalidate-buffa/commit/fb6e41fab8015fe42613199349f47a29a5d98ba9))
+
 ## [0.9.2](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.9.1...v0.9.2) (2026-12-23)
 
 
