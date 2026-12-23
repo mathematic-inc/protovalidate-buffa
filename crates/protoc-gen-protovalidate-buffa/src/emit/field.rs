@@ -55,8 +55,19 @@ pub(super) fn emit(
         None
     };
 
+    let collection_custom = |ty| {
+        super::value::emit_custom(
+            &field.field_type,
+            field,
+            &RuleSite::field(name_lit, field.field_number, ty),
+            schemas,
+            super::cel::collection_binding(field, &accessor, schemas, shape).as_ref(),
+        )
+    };
+
     match &field.field_type {
         FieldKind::Repeated(inner) => {
+            let ty = kind_to_field_type(inner);
             let default = crate::scan::RepeatedStandard {
                 min_items: None,
                 max_items: None,
@@ -65,11 +76,11 @@ pub(super) fn emit(
             };
             blocks.push(super::repeated::emit_repeated(
                 &accessor,
-                name_lit,
-                field.field_number,
-                kind_to_field_type(inner),
+                field,
+                ty,
                 field.standard.repeated.as_ref().unwrap_or(&default),
                 inner,
+                collection_custom(ty),
                 index,
             )?);
         }
@@ -83,11 +94,11 @@ pub(super) fn emit(
             let map = shape.map_access(&accessor, field.field_number);
             blocks.push(super::repeated::emit_map(
                 &map,
-                name_lit,
-                field.field_number,
+                field,
                 field.standard.map.as_ref().unwrap_or(&default),
                 key,
                 value,
+                collection_custom(kind_to_field_type(&field.field_type)),
                 index,
             )?);
         }
@@ -137,24 +148,6 @@ pub(super) fn emit(
                 index,
             )?);
         }
-    }
-
-    if matches!(
-        field.field_type,
-        FieldKind::Repeated(_) | FieldKind::Map { .. }
-    ) {
-        let ty = match &field.field_type {
-            FieldKind::Repeated(inner) => kind_to_field_type(inner),
-            kind => kind_to_field_type(kind),
-        };
-        let site = RuleSite::field(name_lit, field.field_number, ty);
-        blocks.extend(super::value::emit_custom(
-            &field.field_type,
-            field,
-            &site,
-            schemas,
-            super::cel::collection_binding(field, &accessor, schemas, shape).as_ref(),
-        ));
     }
 
     blocks.retain(|block| !block.is_empty());

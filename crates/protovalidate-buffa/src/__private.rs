@@ -1,13 +1,47 @@
 //! Implementation details shared with generated validators.
 
-use std::borrow::Borrow;
+use std::{borrow::Borrow, collections::HashSet, hash::Hash};
 
-/// A zero-allocation, last-write-wins adapter over a protobuf map view.
+use crate::{ValidationError, Violation};
+
+/// The most violations that a [`ValidationError`] of a generated validator lists.
+pub const MAX_VIOLATIONS: usize = 100;
+
+/// Turns the violations that a generated validator found into its result.
+///
+/// A violation with the rule ID `__cel_runtime_error__` marks a rule that could
+/// not run. The first marker becomes the runtime error, wherever it stands in
+/// the list. Otherwise, the first [`MAX_VIOLATIONS`] violations stay.
+///
+/// # Errors
+///
+/// Returns a [`ValidationError`] when `violations` is not empty.
+pub fn validation_result(mut violations: Vec<Violation>) -> Result<(), ValidationError> {
+    if let Some(index) = violations
+        .iter()
+        .position(|v| v.rule_id == "__cel_runtime_error__")
+    {
+        return Err(ValidationError {
+            runtime_error: Some(violations.swap_remove(index).message.into_owned()),
+            ..Default::default()
+        });
+    }
+    if violations.is_empty() {
+        return Ok(());
+    }
+    violations.truncate(MAX_VIOLATIONS);
+    Err(ValidationError {
+        violations,
+        ..Default::default()
+    })
+}
+
+/// A last-write-wins adapter over a protobuf map view.
 ///
 /// Buffa's [`buffa::MapView`] retains duplicate wire entries. Validation must
 /// instead observe protobuf map semantics, where only the last value for each
-/// key exists. Buffa's unique iterator provides that behavior without copying
-/// keys or values, at O(n²) worst-case cost.
+/// key exists. The adapter borrows the keys and the values. It allocates only
+/// in [`Self::len`], for the set that counts the keys of a larger map.
 #[derive(Debug)]
 pub struct CanonicalMap<'view, 'buffer, K, V> {
     view: &'view buffa::MapView<'buffer, K, V>,
@@ -25,8 +59,15 @@ where
 
     /// Return the number of distinct keys.
     #[must_use]
-    pub fn len(&self) -> usize {
-        self.view.len_unique()
+    pub fn len(&self) -> usize
+    where
+        K: Eq + Hash,
+    {
+        if self.view.len() <= 32 {
+            self.view.len_unique()
+        } else {
+            self.view.keys().collect::<HashSet<_>>().len()
+        }
     }
 
     /// Return whether the canonical map contains no entries.

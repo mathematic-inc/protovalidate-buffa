@@ -690,29 +690,7 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
             #( #oneof_blocks )*
             #( #message_oneof_blocks )*
             #( #cel_calls )*
-            // Lift any `__cel_runtime_error__` marker violation to the
-            // typed `runtime_error` field so callers can pattern-match
-            // instead of sniffing `rule_id` strings.
-            if let Some(index) = violations
-                .iter()
-                .position(|v| v.rule_id == "__cel_runtime_error__")
-            {
-                let v = violations.swap_remove(index);
-                return ::core::result::Result::Err(
-                    ::protovalidate_buffa::ValidationError {
-                        runtime_error: ::core::option::Option::Some(v.message.into_owned()),
-                        ..::core::default::Default::default()
-                    },
-                );
-            }
-            if violations.is_empty() {
-                Ok(())
-            } else {
-                Err(::protovalidate_buffa::ValidationError {
-                    violations,
-                    ..::core::default::Default::default()
-                })
-            }
+            ::protovalidate_buffa::__private::validation_result(violations)
         };
         impls.push(validate_impl(&allows, rust_path, &body));
     }

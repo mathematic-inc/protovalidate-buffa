@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package validation.violation_limits;
+
+import "buf/validate/validate.proto";
+
+message SizeLimits {
+  repeated string items = 1 [(buf.validate.field) = {
+    repeated: {
+      max_items: 3
+      unique: true
+      items: {
+        string: {min_len: 2}
+      }
+    }
+    cel: {
+      id: "items.cel"
+      expression: "!('x' in this)"
+    }
+  }];
+  map<string, string> entries = 2 [(buf.validate.field) = {
+    map: {
+      max_pairs: 3
+      keys: {
+        string: {min_len: 2}
+      }
+      values: {
+        string: {min_len: 2}
+      }
+    }
+    cel: {
+      id: "entries.cel"
+      expression: "this.all(key, this[key] != 'x')"
+    }
+  }];
+}
+
+message Quotients {
+  repeated int32 first = 1 [(buf.validate.field).repeated.items.cel = {
+    id: "first.cel"
+    expression: "10 / this > 0"
+  }];
+  repeated int32 second = 2 [(buf.validate.field).repeated.items.cel = {
+    id: "second.cel"
+    expression: "10 / this > 0"
+  }];
+  repeated Pair pairs = 3;
+  map<int32, int32> entries = 4 [(buf.validate.field).map.values.cel = {
+    id: "entries.cel"
+    expression: "10 / this > 0"
+  }];
+  optional int32 single = 5 [(buf.validate.field).cel = {
+    id: "single.cel"
+    expression: "10 / this > 0"
+  }];
+}
+
+message Pair {
+  int32 left = 1 [(buf.validate.field).int32.lte = 10];
+  int32 right = 2 [(buf.validate.field).int32.lte = 10];
+}

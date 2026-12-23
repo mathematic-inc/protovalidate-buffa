@@ -100,6 +100,9 @@ placement, map and view types), so the plugin and your `buffa-build` output must
 agree on the buffa minor version. buffa is pre-1.0 and treats **minor bumps as
 breaking**, so upgrading buffa generally means upgrading this crate in lockstep.
 
+Generated validators call the runtime crate, so update the plugin and
+`protovalidate-buffa` together, then regenerate the validators.
+
 The `connect` feature links `connectrpc`, which itself depends on buffa `^0.9.1`.
 The buffa version here must stay in step with connectrpc's. Otherwise, two
 incompatible buffa versions get linked and the default `connect` feature breaks
@@ -349,6 +352,10 @@ Match on the typed fields rather than stringly-typed rule-id prefixes. `Violatio
 and `FieldPath` mirror the [upstream proto shape]; see those message definitions
 for field semantics.
 
+A list over `max_items` or a map over `max_pairs` gets one violation for its size,
+and no other rule of the field or of its items runs. `validate` lists at most 100
+violations of a message.
+
 ### Connect and gRPC errors
 
 With the default `connect` feature, `ValidationError::into_connect_error()`
@@ -410,9 +417,9 @@ These are library defaults, not requirements of Connect or gRPC:
   metadata block fits. Applications adding other headers or details must budget
   those separately. The same detail budget applies to Connect for consistency.
 
-Enable `protos` to call `ValidationError::to_proto()` for an unbounded diagnostic
-copy, preserving violation messages and map keys. Empty rule IDs/messages and
-empty paths become absent fields, and `for_key` is present only when true;
+Enable `protos` to call `ValidationError::to_proto()` for a diagnostic copy with
+no byte limit, preserving violation messages and map keys. Empty rule IDs/messages
+and empty paths become absent fields, and `for_key` is present only when true;
 unavailable field identity is never invented. Compile/evaluation diagnostics stay
 on `ValidationError`, since the canonical detail schema has no slots for them.
 This diagnostic copy and the error source may contain rejected data. Applications

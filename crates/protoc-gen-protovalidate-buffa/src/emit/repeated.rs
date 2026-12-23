@@ -6,7 +6,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use super::MessageIndex;
-use crate::scan::{FieldKind, MapStandard, RepeatedStandard};
+use crate::scan::{FieldKind, FieldValidator, MapStandard, RepeatedStandard};
 
 fn repeated_field_path(name: &str, number: i32, ty: &str) -> TokenStream {
     let ty_ident = format_ident!("{}", ty);
@@ -103,14 +103,37 @@ fn map_rule_path_ty(inner: &str, inner_num: i32, ty: &str) -> TokenStream {
     }
 }
 
+fn skip_when_over_max(
+    size_check: Option<&TokenStream>,
+    visiting_rules: &[TokenStream],
+) -> TokenStream {
+    if size_check.is_some() && !visiting_rules.is_empty() {
+        quote! { #size_check else { #( #visiting_rules )* } }
+    } else {
+        quote! { #size_check #( #visiting_rules )* }
+    }
+}
+
+/// Only items stop at the limit. The other rules still run, because one that
+/// cannot run replaces the list.
+fn stop_at_max_violations() -> TokenStream {
+    quote! {
+        if violations.len() >= ::protovalidate_buffa::__private::MAX_VIOLATIONS {
+            break;
+        }
+    }
+}
+
 // ─── repeated ────────────────────────────────────────────────────────────────
 
 /// Emit the validation snippet for a `repeated` field.
 ///
 /// Handles:
 /// - `min_items` / `max_items` length checks.
+/// - `unique`.
 /// - Standard and custom rules from `items` for every supported value type.
 /// - Per-element message recursion (for message-typed elements).
+/// - `custom`: the checks of the field's own CEL and predefined rules.
 ///
 /// # Errors
 ///
@@ -123,13 +146,15 @@ fn map_rule_path_ty(inner: &str, inner_num: i32, ty: &str) -> TokenStream {
 /// invariant always holds.
 pub(super) fn emit_repeated(
     accessor: &syn::Ident,
-    name_lit: &str,
-    field_number: i32,
+    field: &FieldValidator,
     element_type_variant: &str,
     spec: &RepeatedStandard,
     element_kind: &FieldKind,
+    custom: Vec<TokenStream>,
     index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
+    let name_lit = &field.field_name;
+    let field_number = field.field_number;
     let mut out: Vec<TokenStream> = Vec::new();
     let fp = || repeated_field_path(name_lit, field_number, element_type_variant);
 
@@ -152,11 +177,11 @@ pub(super) fn emit_repeated(
         });
     }
 
-    if let Some(max) = spec.max_items {
+    let size_check = spec.max_items.map(|max| {
         let max_usize = usize::try_from(max).expect("proto length bound fits in usize");
         let field = fp();
         let rule = repeated_rule_path("max_items", 2);
-        out.push(quote! {
+        quote! {
             if self.#accessor.len() > #max_usize {
                 violations.push(::protovalidate_buffa::Violation {
                     field: #field, rule: #rule,
@@ -168,8 +193,9 @@ pub(super) fn emit_repeated(
                     for_key: false,
                 });
             }
-        });
-    }
+        }
+    });
+    let mut visiting_rules: Vec<TokenStream> = Vec::new();
 
     if spec.unique == Some(true) && !matches!(element_kind, FieldKind::Message { .. }) {
         let field = fp();
@@ -179,7 +205,7 @@ pub(super) fn emit_repeated(
         } else {
             quote! { !seen.insert(item) }
         };
-        out.push(quote! {
+        visiting_rules.push(quote! {
             {
                 let mut seen = ::std::collections::HashSet::with_capacity(self.#accessor.len());
                 let dup = self.#accessor.iter().any(|item| { #insert });
@@ -207,8 +233,13 @@ pub(super) fn emit_repeated(
         index,
     )?;
     if !checks.is_empty() {
-        out.push(quote! { for (idx, elem) in self.#accessor.iter().enumerate() { #checks } });
+        let stop = stop_at_max_violations();
+        visiting_rules.push(quote! {
+            for (idx, elem) in self.#accessor.iter().enumerate() { #stop #checks }
+        });
     }
+    visiting_rules.extend(custom);
+    out.push(skip_when_over_max(size_check.as_ref(), &visiting_rules));
     Ok(quote! { #( #out )* })
 }
 
@@ -220,6 +251,7 @@ pub(super) fn emit_repeated(
 /// - `min_pairs` / `max_pairs` size checks.
 /// - Per-key scalar rule application (`keys`).
 /// - Per-value scalar rule application (`values`).
+/// - `custom`: the checks of the field's own CEL and predefined rules.
 ///
 /// # Errors
 ///
@@ -233,13 +265,15 @@ pub(super) fn emit_repeated(
 /// invariant always holds.
 pub(super) fn emit_map(
     map: &TokenStream,
-    name_lit: &str,
-    field_number: i32,
+    field: &FieldValidator,
     spec: &MapStandard,
     key_kind: &FieldKind,
     value_kind: &FieldKind,
+    custom: Vec<TokenStream>,
     index: &MessageIndex<'_>,
 ) -> Result<TokenStream> {
+    let name_lit = &field.field_name;
+    let field_number = field.field_number;
     let mut out: Vec<TokenStream> = Vec::new();
     let fp = || map_field_path(name_lit, field_number);
 
@@ -262,11 +296,11 @@ pub(super) fn emit_map(
         });
     }
 
-    if let Some(max) = spec.max_pairs {
+    let size_check = spec.max_pairs.map(|max| {
         let max_usize = usize::try_from(max).expect("proto length bound fits in usize");
         let field = fp();
         let rule = map_rule_path("max_pairs", 2);
-        out.push(quote! {
+        quote! {
             if (#map).len() > #max_usize {
                 violations.push(::protovalidate_buffa::Violation {
                     field: #field, rule: #rule,
@@ -278,8 +312,9 @@ pub(super) fn emit_map(
                     for_key: false,
                 });
             }
-        });
-    }
+        }
+    });
+    let mut visiting_rules: Vec<TokenStream> = Vec::new();
 
     let key_type = super::rule_site::kind_to_field_type(key_kind);
     let value_type = super::rule_site::kind_to_field_type(value_kind);
@@ -319,7 +354,10 @@ pub(super) fn emit_map(
         )?);
     }
     if checks.iter().any(|check| !check.is_empty()) {
-        out.push(quote! { for (key, value) in (#map).iter() { #( #checks )* } });
+        let stop = stop_at_max_violations();
+        visiting_rules.push(quote! { for (key, value) in (#map).iter() { #stop #( #checks )* } });
     }
+    visiting_rules.extend(custom);
+    out.push(skip_when_over_max(size_check.as_ref(), &visiting_rules));
     Ok(quote! { #( #out )* })
 }

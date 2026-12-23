@@ -1,6 +1,8 @@
 use std::{borrow::Cow, fmt};
 
 /// Error that `validate()` returns when a rule fails or cannot run.
+///
+/// `validate()` lists at most 100 violations of a message.
 #[derive(Debug, Clone, Default)]
 pub struct ValidationError {
     /// Rule violations, in the order that the validator found them.

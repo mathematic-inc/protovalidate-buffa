@@ -31,6 +31,7 @@ use generated::{
     validation::{
         regex_patterns::AsciiClasses,
         string_presence::{__buffa::oneof::oneof_strings::Choice, OneofStrings, OptionalStrings},
+        violation_limits::{Pair, Quotients, SizeLimits},
     },
 };
 
@@ -334,4 +335,143 @@ fn perl_classes_and_word_boundaries_are_ascii(
     let mut message = AsciiClasses::default();
     set(&mut message);
     assert_owned_and_view(&message, expected)
+}
+
+const LIST_RULES: &[&str] = &[
+    "repeated.unique",
+    "string.min_len",
+    "string.min_len",
+    "string.min_len",
+    "items.cel",
+];
+const MAP_RULES: &[&str] = &[
+    "string.min_len",
+    "string.min_len",
+    "string.min_len",
+    "string.min_len",
+    "string.min_len",
+    "string.min_len",
+    "entries.cel",
+];
+
+#[rstest]
+#[case::list_at_max_items(3, 0, LIST_RULES)]
+#[case::map_at_max_pairs(0, 3, MAP_RULES)]
+#[case::list_and_map_over(4, 4, &["repeated.max_items", "map.max_pairs"])]
+fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
+    #[case] items: usize,
+    #[case] entries: u8,
+    #[case] expected: &[&str],
+) -> Result<(), buffa::DecodeError> {
+    let message = SizeLimits {
+        items: vec!["x".to_string(); items],
+        entries: (b'a'..)
+            .take(entries.into())
+            .map(|key| (char::from(key).to_string(), "x".to_string()))
+            .collect(),
+        ..Default::default()
+    };
+    assert_owned_and_view(&message, expected)
+}
+
+const BAD: i32 = 20;
+const ERROR: i32 = 0;
+
+fn failed_fields(result: Result<(), ValidationError>) -> Result<Vec<String>, String> {
+    let error = result.expect_err("the message breaks a rule");
+    assert!(error.compile_error.is_none(), "{error:?}");
+    error.runtime_error.map_or_else(
+        || {
+            Ok(error
+                .violations
+                .iter()
+                .map(|violation| violation.field.to_string())
+                .collect())
+        },
+        Err,
+    )
+}
+
+fn list_paths(name: &str, items: usize) -> impl Iterator<Item = String> {
+    (0..items).map(move |index| format!("{name}[{index}]"))
+}
+
+fn assert_failed_fields(
+    message: &Quotients,
+    expected: &Result<Vec<String>, String>,
+) -> Result<(), buffa::DecodeError> {
+    let bytes = message.encode_to_vec();
+    let view = Quotients::decode_view(&bytes)?;
+    for result in [message.validate(), view.validate()] {
+        assert_eq!(&failed_fields(result), expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_message_lists_its_first_100_violations() -> Result<(), buffa::DecodeError> {
+    assert_failed_fields(
+        &Quotients {
+            first: vec![BAD; 101],
+            ..Default::default()
+        },
+        &Ok(list_paths("first", 100).collect()),
+    )?;
+    assert_failed_fields(
+        &Quotients {
+            first: vec![BAD; 60],
+            second: vec![BAD; 60],
+            ..Default::default()
+        },
+        &Ok(list_paths("first", 60)
+            .chain(list_paths("second", 40))
+            .collect()),
+    )?;
+    // The 50th pair adds the violations 100 and 101.
+    let pair = Pair {
+        left: BAD,
+        right: BAD,
+        ..Default::default()
+    };
+    assert_failed_fields(
+        &Quotients {
+            first: vec![BAD],
+            pairs: vec![pair; 50],
+            ..Default::default()
+        },
+        &Ok(list_paths("first", 1)
+            .chain(
+                list_paths("pairs", 50)
+                    .flat_map(|pair| [format!("{pair}.left"), format!("{pair}.right")]),
+            )
+            .take(100)
+            .collect()),
+    )
+}
+
+#[rstest]
+#[case::same_list(|m: &mut Quotients| m.first.push(ERROR))]
+#[case::later_list(|m: &mut Quotients| m.second = vec![ERROR])]
+#[case::later_map(|m: &mut Quotients| m.entries = std::iter::once((1, ERROR)).collect())]
+fn items_after_100_violations_get_no_check(
+    #[case] add_item: fn(&mut Quotients),
+) -> Result<(), buffa::DecodeError> {
+    let mut message = Quotients {
+        first: vec![BAD; 100],
+        ..Default::default()
+    };
+    add_item(&mut message);
+    assert_failed_fields(&message, &Ok(list_paths("first", 100).collect()))
+}
+
+#[test]
+fn a_runtime_error_after_100_violations_is_the_result() -> Result<(), buffa::DecodeError> {
+    assert_failed_fields(
+        &Quotients {
+            first: vec![BAD; 100],
+            single: Some(ERROR),
+            ..Default::default()
+        },
+        &Err("cel runtime error in rule \"single.cel\": division by zero".to_string()),
+    )
 }

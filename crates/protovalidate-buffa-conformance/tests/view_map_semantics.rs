@@ -65,3 +65,25 @@ fn duplicate_keys_do_not_inflate_cel_map_size() {
     assert!(owned.validate().is_err());
     assert!(view.validate().is_err());
 }
+
+#[test]
+fn duplicate_keys_do_not_inflate_the_size_of_a_larger_map() {
+    use generated::buf::validate::conformance::cases::{__buffa::view::MapMaxView, MapMax};
+
+    let entries = |keys: std::ops::Range<i64>| {
+        MapMax {
+            val: keys.map(|key| (key, 1.0)).collect(),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    };
+    let bytes = [entries(0..32), entries(0..1)].concat();
+    let view = MapMaxView::decode_view(&bytes).expect("fixture must decode as a map view");
+
+    assert_eq!(view.val.len(), 33);
+    let error = view.validate().expect_err("the map is over its size");
+    assert_eq!(
+        error.violations[0].message,
+        "map must contain at most 3 pairs (got 32)"
+    );
+}
