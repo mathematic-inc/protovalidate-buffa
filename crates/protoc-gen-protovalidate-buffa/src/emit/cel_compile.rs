@@ -371,6 +371,8 @@ pub struct Compiler<'a> {
     /// How many operations that can raise a CEL runtime error the emitted
     /// code contains. See [`Compiler::raises_runtime_errors`].
     runtime_error_sites: usize,
+    /// How many `matches()` calls of the emitted code keep their `Regex`.
+    kept_patterns: usize,
 }
 
 impl std::fmt::Debug for Compiler<'_> {
@@ -379,6 +381,7 @@ impl std::fmt::Debug for Compiler<'_> {
             .field("bindings", &self.bindings)
             .field("needs_now", &self.needs_now)
             .field("runtime_error_sites", &self.runtime_error_sites)
+            .field("kept_patterns", &self.kept_patterns)
             .finish_non_exhaustive()
     }
 }
@@ -447,10 +450,29 @@ impl<'a> Compiler<'a> {
             .map_err(|e| FallbackReason::new(format!("parse: {e:?}")))?;
         let c = self.expr(&ast)?;
         Ok(CompileOutput {
-            tokens: c.tokens,
+            tokens: self.declare_kept_patterns(c.tokens),
             ty: c.ty,
             needs_now: self.needs_now,
         })
+    }
+
+    /// Declare around `tokens` a cell for each `Regex` that they keep.
+    fn declare_kept_patterns(&self, tokens: TokenStream) -> TokenStream {
+        if self.kept_patterns == 0 {
+            return tokens;
+        }
+        let cells = (0..self.kept_patterns).map(kept_pattern_ident);
+        quote! {
+            {
+                #(
+                    let #cells = ::core::cell::OnceCell::<
+                        ::core::option::Option<::protovalidate_buffa::regex::Regex>,
+                    >::new();
+                )*
+                let __cel_value = #tokens;
+                __cel_value
+            }
+        }
     }
 
     /// Whether the compiled tokens can raise a CEL runtime error, such as a
@@ -1039,7 +1061,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn str_method(
-        &self,
+        &mut self,
         name: &str,
         target: &Compiled,
         arg: &Compiled,
@@ -1091,14 +1113,15 @@ impl<'a> Compiler<'a> {
     }
 
     fn regex_match(
-        &self,
+        &mut self,
         target_str: &TokenStream,
         pattern: &Compiled,
     ) -> Result<TokenStream, FallbackReason> {
         // Literal pattern: compile it here, so that a pattern that does not
         // compile is a CEL runtime error, and cache the `Regex` in a
-        // `OnceLock`. Dynamic pattern: compile per-call, with Unicode Perl
-        // classes. The dynamic path returns `false` on an invalid pattern
+        // `OnceLock`. Dynamic pattern: compile at run time, with Unicode Perl
+        // classes, once for all iterations if no comprehension variable is in
+        // the pattern. The dynamic path returns `false` on an invalid pattern
         // instead of raising — CEL's `matches()` raises a runtime error on
         // an unparseable regex, but emitting one here would require a
         // violation-construction site the inner expression doesn't have;
@@ -1123,8 +1146,18 @@ impl<'a> Compiler<'a> {
             )));
         }
         let pat_str = string_as_str(pattern);
+        if pat_str.to_string().contains("__cel_iter_") {
+            return Ok(quote! {
+                (::protovalidate_buffa::regex::Regex::new(#pat_str).map(|__re| __re.is_match(#target_str)).unwrap_or(false))
+            });
+        }
+        let cell = kept_pattern_ident(self.kept_patterns);
+        self.kept_patterns += 1;
         Ok(quote! {
-            (::protovalidate_buffa::regex::Regex::new(#pat_str).map(|__re| __re.is_match(#target_str)).unwrap_or(false))
+            (#cell
+                .get_or_init(|| ::protovalidate_buffa::regex::Regex::new(#pat_str).ok())
+                .as_ref()
+                .is_some_and(|__re| __re.is_match(#target_str)))
         })
     }
 
@@ -4309,6 +4342,11 @@ fn referent(value: &TokenStream) -> TokenStream {
             #value.referent()
         }
     }
+}
+
+/// The local that keeps the `Regex` of the `number`th such `matches()` call.
+fn kept_pattern_ident(number: usize) -> proc_macro2::Ident {
+    format_ident!("__cel_pattern_{number}")
 }
 
 /// Get a `&str` view of a string-typed expression regardless of owned/borrowed.

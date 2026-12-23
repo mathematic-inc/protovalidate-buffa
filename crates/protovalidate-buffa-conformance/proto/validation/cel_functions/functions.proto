@@ -126,6 +126,25 @@ message BytesContent {
   bytes needle = 2;
 }
 
+message EachMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.each"
+    expression: "this.values.all(value, value.matches(this.pattern))"
+  };
+
+  repeated string values = 1;
+  string pattern = 2;
+}
+
+message OwnMatches {
+  option (buf.validate.message).cel = {
+    id: "matches.own"
+    expression: "this.values.all(value, value.matches(value))"
+  };
+
+  repeated string values = 1;
+}
+
 message Labeled {
   map<string, string> labels = 1;
 }

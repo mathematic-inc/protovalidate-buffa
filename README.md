@@ -130,6 +130,9 @@ rules] is implemented. That is what the 2872 / 2872 conformance number above
 measures. See the upstream docs for semantics; this repo does not maintain a
 parallel list.
 
+Use fixed text for the pattern of a `matches()` call where you can. A pattern
+from the message is compiled when the rule runs.
+
 ## Quick start
 
 For the proto-annotation side (which rules exist, how to combine them, CEL syntax),
