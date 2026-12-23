@@ -1,7 +1,7 @@
 //! Implementation details shared with generated validators.
 
 use std::{
-    borrow::Borrow,
+    borrow::{Borrow, Cow},
     cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, hash_map::RandomState},
     hash::{BuildHasher, Hash},
@@ -11,13 +11,27 @@ use std::{
 
 use hashbrown::{HashTable, hash_table::Entry};
 
-use crate::{ValidationError, Violation};
+use crate::{Subscript, ValidationError, Violation};
 
 /// The most violations that a [`ValidationError`] of a generated validator lists.
 pub const MAX_VIOLATIONS: usize = 100;
 
+/// The most bytes of a `string` map key that a violation path holds.
+const MAX_PATH_KEY_BYTES: usize = 1024;
+
 /// A map view with more entries than this gets an index of its keys. A smaller one is scanned.
 const MAX_SCANNED_ENTRIES: usize = 32;
+
+/// The path subscript of a `string` map key: the key, cut at a character boundary so that it
+/// has at most 1024 bytes.
+#[must_use]
+pub fn string_key_subscript(key: &str) -> Subscript {
+    let mut end = key.len().min(MAX_PATH_KEY_BYTES);
+    while !key.is_char_boundary(end) {
+        end -= 1;
+    }
+    Subscript::StringKey(Cow::Owned(key[..end].to_owned()))
+}
 
 /// Turns the violations that a generated validator found into its result.
 ///

@@ -354,7 +354,8 @@ for field semantics.
 
 A list over `max_items` or a map over `max_pairs` gets one violation for its size,
 and no other rule of the field or of its items runs. `validate` lists at most 100
-violations of a message.
+violations of a message. A violation path holds at most the first 1024 bytes of
+a `string` map key, cut at a character boundary.
 
 ### Connect and gRPC errors
 
@@ -418,10 +419,11 @@ These are library defaults, not requirements of Connect or gRPC:
   those separately. The same detail budget applies to Connect for consistency.
 
 Enable `protos` to call `ValidationError::to_proto()` for a diagnostic copy with
-no byte limit, preserving violation messages and map keys. Empty rule IDs/messages
-and empty paths become absent fields, and `for_key` is present only when true;
-unavailable field identity is never invented. Compile/evaluation diagnostics stay
-on `ValidationError`, since the canonical detail schema has no slots for them.
+no byte limit, preserving violation messages and the map keys of their paths.
+Empty rule IDs/messages and empty paths become absent fields, and `for_key` is
+present only when true; unavailable field identity is never invented.
+Compile/evaluation diagnostics stay on `ValidationError`, since the canonical
+detail schema has no slots for them.
 This diagnostic copy and the error source may contain rejected data. Applications
 that deliberately choose a different public policy can prepare the generated
 message themselves and attach it with `ErrorDetail::from_message`.

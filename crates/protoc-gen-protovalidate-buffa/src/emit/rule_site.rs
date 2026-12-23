@@ -204,9 +204,9 @@ pub(super) fn kind_variant_to_subscript(kind_variant: &str) -> Option<TokenStrea
         }
         "Uint64" | "Fixed64" => Some(quote! { ::protovalidate_buffa::Subscript::UintKey(*key) }),
         "String" => Some(quote! {
-            ::protovalidate_buffa::Subscript::StringKey(::std::borrow::Cow::Owned(
-                ::core::convert::AsRef::<str>::as_ref(key).to_owned()
-            ))
+            ::protovalidate_buffa::__private::string_key_subscript(
+                ::core::convert::AsRef::<str>::as_ref(key)
+            )
         }),
         _ => None,
     }

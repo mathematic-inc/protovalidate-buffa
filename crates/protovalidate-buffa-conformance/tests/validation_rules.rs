@@ -1,7 +1,7 @@
 //! Standard, CEL and predefined rules on generated messages and their views.
 
 use buffa::{HasMessageView, Message};
-use protovalidate_buffa::{Validate, ValidationError};
+use protovalidate_buffa::{Subscript, Validate, ValidationError};
 use rstest::rstest;
 
 #[allow(
@@ -373,6 +373,28 @@ fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
         ..Default::default()
     };
     assert_owned_and_view(&message, expected)
+}
+
+#[test]
+fn a_path_holds_a_bounded_prefix_of_a_string_map_key() -> Result<(), buffa::DecodeError> {
+    // Two-byte characters after one byte, so that byte 1024 is inside a character.
+    let key = format!("k{}", "\u{e9}".repeat(512));
+    let message = SizeLimits {
+        entries: std::iter::once((key.clone(), "x".to_string())).collect(),
+        ..Default::default()
+    };
+    let bytes = message.encode_to_vec();
+    let view = SizeLimits::decode_view(&bytes)?;
+
+    for result in [message.validate(), view.validate()] {
+        let violations = result.expect_err("the value is too short").violations;
+        let subscript = violations[0].field.elements[0].subscript.as_ref();
+        assert!(
+            matches!(subscript, Some(Subscript::StringKey(held)) if held == &key[..1023]),
+            "{subscript:?}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
