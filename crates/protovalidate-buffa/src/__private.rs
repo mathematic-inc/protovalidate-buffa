@@ -2,6 +2,40 @@
 
 use std::borrow::Borrow;
 
+use crate::{ValidationError, Violation};
+
+/// The most violations that a [`ValidationError`] of a generated validator lists.
+pub const MAX_VIOLATIONS: usize = 100;
+
+/// Turns the violations that a generated validator found into its result.
+///
+/// A violation with the rule ID `__cel_runtime_error__` marks a rule that could
+/// not run. The first marker becomes the runtime error, wherever it stands in
+/// the list. Otherwise, the first [`MAX_VIOLATIONS`] violations stay.
+///
+/// # Errors
+///
+/// Returns a [`ValidationError`] when `violations` is not empty.
+pub fn validation_result(mut violations: Vec<Violation>) -> Result<(), ValidationError> {
+    if let Some(index) = violations
+        .iter()
+        .position(|v| v.rule_id == "__cel_runtime_error__")
+    {
+        return Err(ValidationError {
+            runtime_error: Some(violations.swap_remove(index).message.into_owned()),
+            ..Default::default()
+        });
+    }
+    if violations.is_empty() {
+        return Ok(());
+    }
+    violations.truncate(MAX_VIOLATIONS);
+    Err(ValidationError {
+        violations,
+        ..Default::default()
+    })
+}
+
 /// A zero-allocation, last-write-wins adapter over a protobuf map view.
 ///
 /// Buffa's [`buffa::MapView`] retains duplicate wire entries. Validation must

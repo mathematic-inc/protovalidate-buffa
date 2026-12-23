@@ -42,9 +42,11 @@ impl ValidationError {
     /// Details contain a prefix of whole violations whose combined protobuf
     /// encoding is at most 4096 bytes. If the next violation cannot fit, it and
     /// all subsequent violations are omitted, and the public message indicates
-    /// truncation. No detail is attached if none fit. This leaves gRPC envelope
-    /// and base64 headroom, but is not a limit on the complete metadata block.
-    /// Callers adding metadata/details must budget those separately.
+    /// truncation. The message does not tell whether `validate()` found more
+    /// violations than it lists. No detail is attached if none fit. This leaves
+    /// gRPC envelope and base64 headroom, but is not a limit on the complete
+    /// metadata block. Callers adding metadata/details must budget those
+    /// separately.
     ///
     /// The original error is retained as `std::error::Error::source()` and is
     /// never serialized. It, and [`Self::to_proto`], may contain rejected data.

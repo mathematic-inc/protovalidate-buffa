@@ -58,6 +58,7 @@ fn main() {
         "validation/enum_presence/proto3/enums.proto",
         "validation/regex_patterns/patterns.proto",
         "validation/string_presence/strings.proto",
+        "validation/violation_limits/limits.proto",
         "acme/v1/predefined.proto",
         "acme/v1/rules.proto",
         "unscoped.proto",

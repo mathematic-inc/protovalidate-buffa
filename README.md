@@ -349,6 +349,9 @@ Match on the typed fields rather than stringly-typed rule-id prefixes. `Violatio
 and `FieldPath` mirror the [upstream proto shape]; see those message definitions
 for field semantics.
 
+A list over `max_items` or a map over `max_pairs` gets one violation for its size
+and no check of its items. `validate` lists at most 100 violations of a message.
+
 ### Connect and gRPC errors
 
 With the default `connect` feature, `ValidationError::into_connect_error()`
@@ -402,17 +405,18 @@ These are library defaults, not requirements of Connect or gRPC:
   subsequent violations are omitted. IDs and names are never shortened. If
   none fit, no detail is attached. The status stays `invalid_argument`; the
   message becomes `request validation failed (violation details truncated)`.
-  Otherwise, the message is `request validation failed`. The schema has no
-  truncation flag, so clients must always treat details as potentially partial.
+  Otherwise, the message is `request validation failed`, also when `validate`
+  found more violations than it lists. The schema has no truncation flag, so
+  clients must always treat details as potentially partial.
 - [gRPC metadata limits] commonly start at 8 KiB. A 4-KiB payload expands to at
   most 5464 base64 bytes before accounting for `Status`, `Any`, type names,
   and header overhead. This provides headroom, **not a guarantee** that a whole
   metadata block fits. Applications adding other headers or details must budget
   those separately. The same detail budget applies to Connect for consistency.
 
-Enable `protos` to call `ValidationError::to_proto()` for an unbounded diagnostic
-copy, preserving violation messages and map keys. Empty rule IDs/messages and
-empty paths become absent fields, and `for_key` is present only when true;
+Enable `protos` to call `ValidationError::to_proto()` for a diagnostic copy with
+no byte limit, preserving violation messages and map keys. Empty rule IDs/messages
+and empty paths become absent fields, and `for_key` is present only when true;
 unavailable field identity is never invented. Compile/evaluation diagnostics stay
 on `ValidationError`, since the canonical detail schema has no slots for them.
 This diagnostic copy and the error source may contain rejected data. Applications
