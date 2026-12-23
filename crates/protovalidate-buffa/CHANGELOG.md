@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.9.1...v0.9.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **codegen:** Bound the violations of a message ([#159](https://github.com/mathematic-inc/protovalidate-buffa/issues/159)) ([e634709](https://github.com/mathematic-inc/protovalidate-buffa/commit/e634709cbddcea79f2a269e37d8ed050296a61f9))
+
 ## [0.9.1](https://github.com/mathematic-inc/protovalidate-buffa/compare/v0.9.0...v0.9.1) (2026-12-14)
 
 
