@@ -211,8 +211,10 @@ fn canonical_map_bindings(
             let accessor = escaped_ident(&field.rust_name);
             let binding = canonical_map_ident(field.field_number);
             quote! {
-                let #binding =
-                    ::protovalidate_buffa::__private::CanonicalMap::from_view(&self.#accessor);
+                let #binding = ::protovalidate_buffa::__private::CanonicalMap::indexed(
+                    &self.#accessor,
+                    &__pv_maps,
+                );
             }
         })
         .collect()
@@ -692,6 +694,13 @@ fn render_message(msg: &MessageValidators, inputs: &RenderInputs<'_>) -> Result<
             #( #cel_calls )*
             ::protovalidate_buffa::__private::validation_result(violations)
         };
+        // All the reads of one map view in a `validate` call share its index.
+        let map_indexes = body.to_string().contains("__pv_maps").then(|| {
+            quote! {
+                let __pv_maps = ::protovalidate_buffa::__private::MapIndexes::default();
+            }
+        });
+        let body = quote! { #map_indexes #body };
         impls.push(validate_impl(&allows, rust_path, &body));
     }
     Ok(quote! {

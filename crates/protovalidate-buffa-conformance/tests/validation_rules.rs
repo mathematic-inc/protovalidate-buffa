@@ -29,6 +29,7 @@ use generated::{
         ZeroValueRules, zero_value_rules::State,
     },
     validation::{
+        cel_functions::{Labeled, LabeledMaps},
         regex_patterns::AsciiClasses,
         string_presence::{__buffa::oneof::oneof_strings::Choice, OneofStrings, OptionalStrings},
         violation_limits::{Pair, Quotients, SizeLimits},
@@ -372,6 +373,25 @@ fn a_collection_over_its_largest_size_gets_no_check_of_its_items(
         ..Default::default()
     };
     assert_owned_and_view(&message, expected)
+}
+
+#[test]
+fn rules_read_the_maps_of_messages_in_lists() -> Result<(), buffa::DecodeError> {
+    let unlabeled = Labeled::default();
+    let message = LabeledMaps {
+        named: std::iter::once(("n".to_string(), unlabeled.clone())).collect(),
+        one: unlabeled.clone().into(),
+        list: vec![unlabeled],
+        ..Default::default()
+    };
+    assert_owned_and_view(
+        &message,
+        &[
+            "labels.filtered_map",
+            "labels.filtered_list",
+            "labels.listed",
+        ],
+    )
 }
 
 const BAD: i32 = 20;

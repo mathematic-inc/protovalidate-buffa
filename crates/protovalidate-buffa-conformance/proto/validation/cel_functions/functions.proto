@@ -126,6 +126,30 @@ message BytesContent {
   bytes needle = 2;
 }
 
+message Labeled {
+  map<string, string> labels = 1;
+}
+
+// Rules that read the map of a message that a list or a filtered map holds.
+message LabeledMaps {
+  option (buf.validate.message).cel = {
+    id: "labels.filtered_map"
+    expression: "this.named.filter(name, node, name != '').all(node, 'a' in node.labels)"
+  };
+  option (buf.validate.message).cel = {
+    id: "labels.filtered_list"
+    expression: "this.list.filter(node, true).all(node, 'a' in node.labels)"
+  };
+  option (buf.validate.message).cel = {
+    id: "labels.listed"
+    expression: "[this.one].all(node, 'a' in node.labels)"
+  };
+
+  map<string, Labeled> named = 1;
+  Labeled one = 2;
+  repeated Labeled list = 3;
+}
+
 message GlobalMatches {
   option (buf.validate.message).cel = {
     id: "matches.literal"

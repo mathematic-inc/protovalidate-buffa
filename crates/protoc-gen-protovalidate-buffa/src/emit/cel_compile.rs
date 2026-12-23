@@ -182,7 +182,8 @@ pub struct MessageSchema {
     /// Fields of the message, in declaration order.
     pub fields: Vec<MessageFieldEntry>,
     /// Whether validators read the message from a borrowed view, not an
-    /// owned message.
+    /// owned message. A read of a map field of a view uses `__pv_maps`, a
+    /// `protovalidate_buffa::__private::MapIndexes` that the caller declares.
     pub view: bool,
 }
 
@@ -2822,15 +2823,13 @@ impl<'a> Compiler<'a> {
                     ),
                     CelType::Bool => (quote! { #lookup.copied() }, CelType::Bool),
                     // A projection's list holds references to its messages.
-                    CelType::Message(schema) => (
-                        quote! {
-                            #lookup.map(|__v| {
-                                use ::protovalidate_buffa::__private::Referent as _;
-                                __v.referent()
-                            })
-                        },
-                        CelType::Message(schema.clone()),
-                    ),
+                    CelType::Message(schema) => {
+                        let kept = referent(&quote! { __v });
+                        (
+                            quote! { #lookup.map(|__v| #kept) },
+                            CelType::Message(schema.clone()),
+                        )
+                    }
                     other => {
                         return Err(FallbackReason::new(format!(
                             "list index on element type {other:?}"
@@ -3464,6 +3463,10 @@ impl<'a> Compiler<'a> {
                             quote! { __cel_out.push(#var_ident2); },
                             CelType::Bytes { owned: false },
                         ),
+                        ty if is_message(ty) => {
+                            let kept = referent(&quote! { #var_ident2 });
+                            (quote! { __cel_out.push(#kept); }, elem_ty.clone())
+                        }
                         _ => (
                             quote! { __cel_out.push((*#var_ident2).clone()); },
                             elem_ty.clone(),
@@ -3677,12 +3680,18 @@ impl<'a> Compiler<'a> {
                 let pred_t = pred_c.tokens;
                 let iter_t = range_iter_tokens.clone();
                 let out_ty = (*elem_ty).clone();
+                let keep = if is_message(&out_ty) {
+                    let kept = referent(&quote! { __cel_kept });
+                    quote! { map(|__cel_kept| #kept) }
+                } else {
+                    quote! { cloned() }
+                };
                 Ok(Compiled {
                     tokens: quote! {
                         ({
                             let __cel_filtered: ::std::vec::Vec<_> = (#iter_t)
                                 .filter(|#filter_pat| (#pred_t))
-                                .cloned()
+                                .#keep
                                 .collect();
                             __cel_filtered
                         })
@@ -4287,6 +4296,21 @@ fn numeric_cast(c: &Compiled, target: &CelType) -> TokenStream {
     }
 }
 
+const fn is_message(ty: &CelType) -> bool {
+    matches!(ty, CelType::Message(_) | CelType::MessageRef(_))
+}
+
+/// The message that `value` refers to. A list of messages holds these, so that the maps of its
+/// messages are those of the validated message, which `__pv_maps` outlives.
+fn referent(value: &TokenStream) -> TokenStream {
+    quote! {
+        {
+            use ::protovalidate_buffa::__private::Referent as _;
+            #value.referent()
+        }
+    }
+}
+
 /// Get a `&str` view of a string-typed expression regardless of owned/borrowed.
 fn string_as_str(c: &Compiled) -> TokenStream {
     let t = c.tokens.clone();
@@ -4524,7 +4548,10 @@ fn select_message_field(
             }
         }
         SchemaFieldKind::Map if schema.view => quote! {
-            (&::protovalidate_buffa::__private::CanonicalMap::from_view(&#operand.#rust_ident))
+            (&::protovalidate_buffa::__private::CanonicalMap::indexed(
+                &#operand.#rust_ident,
+                &__pv_maps,
+            ))
         },
         SchemaFieldKind::Repeated | SchemaFieldKind::Map => {
             quote! { (&#operand.#rust_ident) }
