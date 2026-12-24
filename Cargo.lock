@@ -860,7 +860,7 @@ dependencies = [
  "buffa-types",
  "connectrpc",
  "fluent-uri",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.2",
  "http",
  "http-body-util",
  "ipnet",
